@@ -3161,6 +3161,7 @@ void CVideoPlayer::HandlePlaySpeed()
       m_CurrentVideo.syncState = IDVDStreamPlayer::SYNC_INSYNC;
       m_CurrentVideo.avsync = CCurrentStream::AV_SYNC_NONE;
       m_CurrentVideo.starttimePending = false;
+      m_renderManager.ShowVideo(true);
       m_VideoPlayerVideo->SendMessage(
           std::make_shared<CDVDMsgDouble>(CDVDMsg::GENERAL_RESYNC, m_clock.GetClock()), 1);
       m_seekStart = false;
@@ -3226,6 +3227,9 @@ void CVideoPlayer::HandlePlaySpeed()
                                           CDVDMsg::GENERAL_RESYNC, SResyncMsg{clock, m_seekStart}),
                                       1);
       m_seekStart = false;
+      // the video thread may be blocked waiting for a buffer that only frees once video shows
+      if (m_VideoPlayerVideo->IsInited())
+        m_renderManager.ShowVideo(true);
       m_VideoPlayerVideo->SendMessage(
           std::make_shared<CDVDMsgDouble>(CDVDMsg::GENERAL_RESYNC, clock), 1);
       SetCaching(CACHESTATE_DONE);
