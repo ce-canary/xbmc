@@ -433,6 +433,7 @@ protected:
   void Prepare();
   bool ShouldDeferSync(bool ready, std::chrono::steady_clock::time_point now);
   bool ShouldWaitForSync(std::chrono::steady_clock::time_point now);
+  void SendAudioInputEnd();
   void DrainVideo(bool inputEnd);
   std::shared_ptr<CDVDInputStreamBluray> GetBlurayInputStream() const;
   bool IsBlurayTitleEnded() const;
@@ -697,6 +698,7 @@ protected:
 
   std::optional<std::chrono::steady_clock::time_point> m_syncWait;
   bool m_startHeldForLead{false};
+  bool m_navTail{false};
   // the demuxer has no more for now, the players play out what they hold
   bool m_inputEnded{false};
   bool m_audioInputEndSent{false};
