@@ -700,6 +700,8 @@ protected:
   std::optional<std::chrono::steady_clock::time_point> m_syncWait;
   bool m_startHeldForLead{false};
   bool m_navTail{false};
+  bool m_navStop{false};
+  bool m_navStopped{false};
   // the demuxer has no more for now, the players play out what they hold
   bool m_inputEnded{false};
   bool m_audioInputEndSent{false};
