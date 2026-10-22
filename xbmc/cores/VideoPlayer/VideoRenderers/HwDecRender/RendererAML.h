@@ -14,6 +14,7 @@
 #include <memory>
 #include <mutex>
 
+class CAMLCapture;
 class CAMLCodec;
 struct AMLFrameMetadata;
 
@@ -41,6 +42,8 @@ public:
 
   // Player functions
   virtual bool IsGuiLayer() override { return false; };
+  virtual bool CaptureVideoFrame(const KODI::RENDERING::CAPTURE::CaptureSpec& spec,
+                                 KODI::RENDERING::CAPTURE::CaptureResult& result) override;
   virtual bool StartVsyncPresent() override;
   virtual void StopVsyncPresent() override;
   virtual bool WaitVsync() override;
@@ -59,6 +62,7 @@ private:
   void Reset();
   std::shared_ptr<CAMLCodec> QueueFrame(int index, bool setVideoRect, bool* drop = nullptr);
   void PublishReleasedFrame();
+  void PlaceVideo(CAMLCodec& codec);
 
   static const int m_numRenderBuffers = NUM_BUFFERS;
 
@@ -86,4 +90,5 @@ private:
   //! Frame last released to amvideo, whose metadata goes out when the frame is shown
   uint32_t m_releasedToken{0};
   std::shared_ptr<const AMLFrameMetadata> m_releasedMeta;
+  std::shared_ptr<CAMLCapture> m_capture;
 };
