@@ -94,6 +94,7 @@ protected:
 
   double m_audioClock;
   bool m_hasAudioTimestamp{false};
+  double m_overlapLag{0.0}; // lag of the audio behind its pts carried across seamless joins
 
   CAudioSinkAE m_audioSink; // audio output device
   CDVDClock* m_pClock; // dvd master clock
