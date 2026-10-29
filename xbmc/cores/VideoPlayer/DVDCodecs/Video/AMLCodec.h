@@ -165,6 +165,7 @@ private:
   bool             m_drain = false;
   bool             m_inputWritten{false};
   bool             m_inputEndSent{false};
+  bool             m_setUp{false};
   am_private_t    *am_private;
   CDVDStreamInfo   m_hints;
   int              m_speed;
