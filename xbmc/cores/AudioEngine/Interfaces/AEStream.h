@@ -28,6 +28,8 @@ public:
   virtual double GetClockSpeed() { return 1.0; }
   //! Whether the clock starts after a seek, once per start
   virtual bool TakeSeekStart() { return false; }
+  //! Clock moves by whole multiples of the period in ms keep the display sync, 0 if none
+  virtual double GetSyncPhasePeriod() { return 0.0; }
 };
 
 class CAESyncInfo
@@ -48,6 +50,8 @@ public:
   AESyncState state;
   //! The error is a late start the engine left to the player's clock
   bool syncErrorHandedOver{false};
+  //! The start error is in whole phase periods, for the clock to move by in full
+  bool exactHandover{false};
 };
 
 /**

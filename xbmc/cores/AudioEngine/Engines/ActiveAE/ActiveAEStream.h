@@ -278,6 +278,10 @@ protected:
   bool m_seekStart{false};
   // ms of audio behind the clock at a seek start, skipped before the start sync measures again
   double m_startCut{0.0};
+  // ms of silence a late start handed over in whole phase periods still owes
+  double m_startPad{0.0};
+  // whether the start error handed over is in whole phase periods
+  bool m_exactHandover{false};
   // the sink reports counted when the start sync began
   unsigned int m_syncSinkReports{0};
 };

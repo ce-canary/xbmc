@@ -564,11 +564,13 @@ bool CVideoPlayerAudio::ProcessDecoderOutput(DVDAudioFrame &audioframe)
   {
     double syncerror = m_audioSink.GetSyncError();
     // a late start the engine left to the clock is applied at any size
-    const bool handedOver{m_audioSink.TakeHandedOverSyncError()};
+    bool exactHandover{false};
+    const bool handedOver{m_audioSink.TakeHandedOverSyncError(exactHandover)};
 
     if (handedOver || std::abs(syncerror) > DVD_MSEC_TO_TIME(m_disconAdjustTimeMs))
     {
-      double correction = m_pClock->ErrorAdjust(syncerror, "CVideoPlayerAudio::OutputPacket");
+      double correction = m_pClock->ErrorAdjust(syncerror, "CVideoPlayerAudio::OutputPacket",
+                                                exactHandover, handedOver);
       if (correction != 0)
       {
         m_audioSink.SetSyncErrorCorrection(-correction);
