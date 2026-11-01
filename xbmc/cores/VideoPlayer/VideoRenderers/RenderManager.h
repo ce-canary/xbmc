@@ -149,6 +149,12 @@ public:
    */
   double GetDisplayLatency() const { return m_displayLatency; }
 
+  /**
+   * The time in ms from the release of the picture added last to its scan-out, without the
+   * video delay; 100 until a renderer is configured or when it does not know its present latency
+   */
+  double GetReleaseLead();
+
   void SetVideoSettings(const CVideoSettings& settings);
 
 protected:
@@ -174,6 +180,9 @@ protected:
   //! Render thread: reads the refresh rate of the display mode when the mode changes or is applied
   //! again
   void UpdateDisplayFps();
+  //! Release lead in ms of the picture at `index` without the video delay and the per-frame
+  //! adjustment; needs m_pRenderer and m_presentlock
+  double CalcReleaseLead(int index);
   void CheckEnableClockSync();
 
   //! The vsync thread picks and presents; the render loop draws the frame it last presented
