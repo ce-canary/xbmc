@@ -1324,6 +1324,17 @@ void CRenderManager::PrepareNextRender()
   if (!m_showVideo && !m_forceNext)
     return;
 
+  // a phase shift can move the clock, so it goes before the clock of the release is taken
+  const int videoDelay = m_videoDelay;
+  if (videoDelay != m_appliedVideoDelay)
+  {
+    double phase = 0;
+    if (m_dvdClock.GetVsyncPhase().ShiftVsyncPhase(
+            DVD_MSEC_TO_TIME(videoDelay - m_appliedVideoDelay), phase))
+      m_clockSync.m_syncOffset = phase;
+    m_appliedVideoDelay = videoDelay;
+  }
+
   const double frameOnScreen = m_dvdClock.GetClock(m_releaseClockEpoch);
   m_releaseClock = frameOnScreen;
   m_releaseClockTaken = true;
@@ -1479,7 +1490,7 @@ double CRenderManager::CalcReleaseLead(int index)
 double CRenderManager::CalcDisplayLatency(int index)
 {
   return DVD_MSEC_TO_TIME(
-      CalcReleaseLead(index) - m_videoDelay -
+      CalcReleaseLead(index) - m_appliedVideoDelay -
       static_cast<double>(CServiceBroker::GetWinSystem()->GetFrameLatencyAdjustment()));
 }
 
