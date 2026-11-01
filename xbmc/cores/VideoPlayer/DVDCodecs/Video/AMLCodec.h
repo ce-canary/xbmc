@@ -89,6 +89,7 @@ public:
   int           ReleaseFrame(const uint32_t index, bool bDrop = false);
   bool          IsOpen() const { return m_opened; }
   bool          IsRealtimeStream() const { return m_processInfo.IsRealtimeStream(); }
+  double        GetPresentHold(uint32_t index);
 
   static int    PollFrame();
   static void   SetPollDevice(int device);
@@ -143,8 +144,12 @@ private:
   struct DequeuedFrame
   {
     uint32_t index{0};
+    uint64_t pts{0};
+    bool deinterlaced{false};
     bool released{false};
     bool drop{false};
+    // set only in m_lastQueued
+    double hold{0.0};
   };
 
   DllLibAmCodec   *m_dll;
@@ -178,6 +183,8 @@ private:
   PosixFilePtr     m_amlVideoFile;
   std::mutex       m_amlVideoFileMutex;
   std::deque<DequeuedFrame> m_dequeuedFrames;
+  //! Under m_amlVideoFileMutex: the frame queued last without a drop, with the hold it added
+  DequeuedFrame m_lastQueued;
   std::string      m_defaultVfmMap;
 
   static std::atomic_flag  m_pollSync;
