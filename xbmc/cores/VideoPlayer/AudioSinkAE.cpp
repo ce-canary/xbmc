@@ -372,12 +372,15 @@ double CAudioSinkAE::GetClockSpeed()
     return 1.0;
 }
 
-double CAudioSinkAE::GetSyncPhasePeriod()
+int CAudioSinkAE::GetSyncPhaseId(double& period)
 {
+  period = 0.0;
   if (!m_pClock)
-    return 0.0;
+    return 0;
 
-  return m_pClock->GetVsyncPhase().GetPhasePeriod() / DVD_TIME_BASE * 1000;
+  const int id = m_pClock->GetVsyncPhase().GetVsyncPhaseId(period);
+  period = period / DVD_TIME_BASE * 1000;
+  return id;
 }
 
 bool CAudioSinkAE::TakeSeekStart()

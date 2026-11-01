@@ -63,7 +63,7 @@ public:
   double GetClock() override;
   double GetClockSpeed() override;
   bool TakeSeekStart() override;
-  double GetSyncPhasePeriod() override;
+  int GetSyncPhaseId(double& period) override;
 
   CAEStreamInfo::DataType GetPassthroughStreamType(AVCodecID codecId, int samplerate, int profile);
 

@@ -2767,17 +2767,10 @@ CSampleBuffer* CActiveAE::SyncStream(CActiveAEStream *stream)
     stream->m_startCut = 0.0;
     stream->m_startPad = 0.0;
     stream->m_exactHandover = false;
+    double period{0.0};
+    stream->m_syncPhaseId = stream->m_pClock->GetSyncPhaseId(period);
     stream->m_syncSinkReports = m_stats.GetSinkReports();
     CLog::Log(LOGDEBUG,"ActiveAE - start sync of audio stream");
-  }
-
-  // a seek start leaves out the audio that is behind the clock at the first measurement
-  double seekError{0.0};
-  if (stream->m_syncState == CAESyncInfo::AESyncState::SYNC_MUTE && stream->m_seekStart &&
-      stream->m_syncError.GetSoFar(seekError))
-  {
-    stream->m_seekStart = false;
-    stream->m_startCut = std::max(0.0, -seekError);
   }
 
   if (stream->m_syncState == CAESyncInfo::AESyncState::SYNC_MUTE && stream->m_startCut > 0)
@@ -2789,6 +2782,29 @@ CSampleBuffer* CActiveAE::SyncStream(CActiveAEStream *stream)
     CLog::Log(LOGDEBUG, LOGAUDIO, "ActiveAE::SyncStream - start cut, skip {:.3f}ms", skipped);
     if (buf->pkt->nb_samples == 0)
       return ret;
+  }
+
+  double phasePeriod{0.0};
+  if (stream->m_syncState == CAESyncInfo::AESyncState::SYNC_MUTE)
+  {
+    // the start sync measures against one published clock sync phase
+    double startError{0.0};
+    const int syncPhaseId = stream->m_pClock->GetSyncPhaseId(phasePeriod);
+    if (syncPhaseId == -1 || syncPhaseId != stream->m_syncPhaseId)
+    {
+      stream->m_syncPhaseId = syncPhaseId;
+      stream->m_syncError.Flush(100ms);
+      CLog::Log(LOGDEBUG, LOGAUDIO, "ActiveAE::SyncStream - start sync held, phase id {:d}",
+                syncPhaseId);
+    }
+    else if (stream->m_seekStart && stream->m_syncError.GetSoFar(startError))
+    {
+      // a seek start leaves out the audio that is behind the clock at the first measurement, cut
+      // before anything acts on that error
+      stream->m_seekStart = false;
+      stream->m_startCut = std::max(0.0, -startError);
+      return SyncStream(stream);
+    }
   }
 
   double error;
@@ -2831,9 +2847,6 @@ CSampleBuffer* CActiveAE::SyncStream(CActiveAEStream *stream)
   // limit. Audio starting late is therefore left to the player once it was heard, as skipping it
   // would cut audio already playing.
   const bool clockFollowsAudio{!stream->m_resampleMode};
-  double phasePeriod{0.0};
-  if (clockFollowsAudio && stream->m_syncState == CAESyncInfo::AESyncState::SYNC_MUTE)
-    phasePeriod = stream->m_pClock->GetSyncPhasePeriod();
   const auto keepAudible = [&](double syncError)
   {
     const bool lateStart{clockFollowsAudio && syncError < 0 && -syncError <= MAX_LATE_START_MS};
