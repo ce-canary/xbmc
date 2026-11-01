@@ -239,6 +239,7 @@ void CAudioSinkAE::Flush()
   m_syncError = 0.0;
   m_syncErrorTime = 0;
   m_syncErrorHandedOver = false;
+  m_seekStart = false;
 }
 
 void CAudioSinkAE::AbortAddPackets()
@@ -329,6 +330,11 @@ bool CAudioSinkAE::TakeHandedOverSyncError()
   return handedOver;
 }
 
+void CAudioSinkAE::SetSeekStart(bool seekStart)
+{
+  m_seekStart = seekStart;
+}
+
 double CAudioSinkAE::GetResampleRatio()
 {
   return m_resampleRatio;
@@ -357,6 +363,11 @@ double CAudioSinkAE::GetClockSpeed()
     return m_pClock->GetClockSpeed();
   else
     return 1.0;
+}
+
+bool CAudioSinkAE::TakeSeekStart()
+{
+  return m_seekStart.exchange(false);
 }
 
 CAEStreamInfo::DataType CAudioSinkAE::GetPassthroughStreamType(AVCodecID codecId,

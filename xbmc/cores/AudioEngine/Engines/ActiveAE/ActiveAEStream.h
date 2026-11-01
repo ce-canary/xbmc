@@ -274,6 +274,10 @@ protected:
   bool m_silentSinceSyncStart{false};
   // whether m_lastSyncError holds an error measured since adjusting started
   bool m_syncErrorBooked{false};
+  // whether the start follows a seek, until its first measurement gives the start cut
+  bool m_seekStart{false};
+  // ms of audio behind the clock at a seek start, skipped before the start sync measures again
+  double m_startCut{0.0};
   // the sink reports counted when the start sync began
   unsigned int m_syncSinkReports{0};
 };

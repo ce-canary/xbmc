@@ -26,6 +26,8 @@ public:
   virtual ~IAEClockCallback() = default;
   virtual double GetClock() = 0;
   virtual double GetClockSpeed() { return 1.0; }
+  //! Whether the clock starts after a seek, once per start
+  virtual bool TakeSeekStart() { return false; }
 };
 
 class CAESyncInfo
