@@ -348,11 +348,26 @@ std::shared_ptr<CAMLCodec> CRendererAML::QueueFrame(int index, bool setVideoRect
     }
     if (setVideoRect)
       PlaceVideo(*amli->m_amlCodec);
-    m_prevCodec = amli->m_amlCodec;
+    {
+      std::lock_guard<std::mutex> lock(m_pendingGeometryLock);
+      m_prevCodec = amli->m_amlCodec;
+    }
     std::shared_ptr<CAMLCodec> codec = std::move(amli->m_amlCodec); //Mark frame as processed
     return codec;
   }
   return nullptr;
+}
+
+void CRendererAML::Update()
+{
+  // a new mode leaves the plane at its old size until the next new frame
+  const RESOLUTION res = CServiceBroker::GetWinSystem()->GetGfxContext().GetVideoResolution();
+  std::lock_guard<std::mutex> lock(m_pendingGeometryLock);
+  if (res == m_placedResolution)
+    return;
+
+  m_placedResolution = res;
+  m_pendingGeometry = m_prevCodec.lock();
 }
 
 void CRendererAML::PlaceVideo(CAMLCodec& codec)
@@ -366,17 +381,16 @@ void CRendererAML::RenderUpdate(int index, int index2, bool clear, unsigned int 
 {
   ManageRenderArea();
 
-  if (m_vsyncPresent)
+  std::shared_ptr<CAMLCodec> codec;
   {
-    std::shared_ptr<CAMLCodec> codec;
-    {
-      std::lock_guard<std::mutex> lock(m_pendingGeometryLock);
-      codec.swap(m_pendingGeometry);
-    }
-    if (codec && codec->IsOpen())
-      PlaceVideo(*codec);
-    return;
+    std::lock_guard<std::mutex> lock(m_pendingGeometryLock);
+    codec.swap(m_pendingGeometry);
   }
+  if (codec && codec->IsOpen())
+    PlaceVideo(*codec);
+
+  if (m_vsyncPresent)
+    return;
 
   QueueFrame(index, true);
   PublishReleasedFrame();
