@@ -795,7 +795,8 @@ void CActiveAE::StateMachine(int signal, Protocol *port, Message *msg)
         case CActiveAEControlProtocol::DISPLAYLOST:
           if (m_sink.GetDeviceType(m_mode == MODE_PCM ? m_settings.device : m_settings.passthroughdevice) == AE_DEVTYPE_HDMI)
           {
-            UnconfigureSink();
+            // the display waits for this reply before it changes mode
+            UnconfigureSink(!m_streamTailEnd.IsTimePast());
             m_stats.SetSuspended(true);
             m_state = AE_TOP_CONFIGURED_SUSPEND;
             m_extDeferData = true;
@@ -1785,7 +1786,17 @@ void CActiveAE::DiscardStream(CActiveAEStream *stream)
       ++it;
   }
 
+  if (m_streams.empty())
+    SetStreamTailEnd();
+
   ClearDiscardedBuffers();
+}
+
+void CActiveAE::SetStreamTailEnd()
+{
+  AEDelayStatus status;
+  m_stats.GetDelay(status);
+  m_streamTailEnd.Set(std::chrono::milliseconds(static_cast<int>(status.GetDelay() * 1000)));
 }
 
 void CActiveAE::SFlushStream(CActiveAEStream *stream)
@@ -2117,6 +2128,8 @@ bool CActiveAE::InitSink()
   config.stats = &m_stats;
   config.device = (m_sinkRequestFormat.m_dataFormat == AE_FMT_RAW) ? &m_settings.passthroughdevice :
                                                                      &m_settings.device;
+  // the sink drains only audio the engine wrote, and only while it is the tail of a stream
+  config.drain = !m_streamTailEnd.IsTimePast();
   config.streaming = !m_streams.empty() || HoldsFormat();
   config.fill = config.streaming;
   for (const auto* stream : m_streams)
@@ -2201,11 +2214,12 @@ void CActiveAE::DrainSink()
   }
 }
 
-void CActiveAE::UnconfigureSink()
+void CActiveAE::UnconfigureSink(bool drain)
 {
   // send message to sink
   Message *reply;
-  if (m_sink.m_controlPort.SendOutMessageSync(CSinkControlProtocol::UNCONFIGURE, &reply, 2s))
+  if (m_sink.m_controlPort.SendOutMessageSync(CSinkControlProtocol::UNCONFIGURE, &reply, 2s,
+                                              &drain, sizeof(bool)))
   {
     bool success = reply->signal == CSinkControlProtocol::ACC;
     if (!success)
@@ -2302,7 +2316,10 @@ bool CActiveAE::RunStages()
 
           //! @todo find better solution for this gapless bites audiophile
           if (m_settings.config == AE_CONFIG_MATCH)
+          {
+            SetStreamTailEnd();
             Configure(&slave->m_format);
+          }
 
           (*it)->m_streamSlave = NULL;
         }
