@@ -190,6 +190,7 @@ private:
   static void   CloseLayers();
   Hold          HoldOnClose(bool dvEnabled, int& dvPolicy);
   void          EndHold(bool failed);
+  static void   SetStreamStartLevel(uint32_t level);
   void          HandBack();
   static void   ReleaseKept();
   static void   RestoreOutput(OutputModule module, int decoderTimeout);

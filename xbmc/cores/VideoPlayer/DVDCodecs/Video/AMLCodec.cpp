@@ -368,6 +368,8 @@ double PresentHold(uint64_t pts, uint64_t previousPts, bool previousDeinterlaced
 constexpr int HEVC_PADDING_SIZE = 1024 * 16;
 // vdec_status.status bit of the kernel's amstream.h, the amcodec copy lacks it
 constexpr unsigned int VDEC_STAT_EOS = 0x100;
+// pre_decode_buf_level default of the h265 stream decoder (vh265.c)
+constexpr uint32_t H265_PRE_DECODE_LEVEL = 0x1000;
 
 #define P_PRE           (0x02000000)
 #define F_PRE           (0x03000000)
@@ -3540,20 +3542,13 @@ bool CAMLCodec::AddData(uint8_t *pData, size_t iSize, double dts, double pts)
 
   if (!m_buffer_level_ready)
   {
-    m_buffer_level_ready = (streambuffer ? (new_buffer_level > 90.0f) : (new_buffer_level > 5.0f));
-    m_minimum_buffer_level = (streambuffer ? 10.0f : 5.0f);
+    // the start of a stream ends with its first picture
+    m_buffer_level_ready = !streambuffer && new_buffer_level > 5.0f;
+    m_minimum_buffer_level = 5.0f;
 
+    // the stream decoder starts on a tenth of its buffer
     if (streambuffer)
-    {
-      CSysfsPath pre_decode_buf_level{"/sys/module/amvdec_h265/parameters/pre_decode_buf_level"};
-      if (pre_decode_buf_level.Exists())
-      {
-        if (!m_buffer_level_ready)
-          pre_decode_buf_level.Set(static_cast<uint32_t>(size / m_minimum_buffer_level));
-        else
-          pre_decode_buf_level.Set(static_cast<uint32_t>(0x1000));
-      }
-    }
+      SetStreamStartLevel(static_cast<uint32_t>(size / 10));
   }
 
   if (!m_opened || !pData || free_len == 0 || new_buffer_level >= 95.0f)
@@ -4076,14 +4071,17 @@ CDVDVideoCodec::VCReturn CAMLCodec::GetPicture(VideoPicture *pVideoPicture)
 
   const bool draining = m_drain && (m_buffer_level_ready || m_inputEndSent);
 
-  // no input comes to raise the buffer level after its end
-  if ((m_inputEndSent || (m_buffer_level_ready &&
-                          (buffer_level > m_minimum_buffer_level || queued_frames > 0))) &&
+  // no input comes to raise the buffer level after its end, and stream mode waits for no level
+  if ((m_inputEndSent || streambuffer ||
+       (m_buffer_level_ready && (buffer_level > m_minimum_buffer_level || queued_frames > 0))) &&
       (ret = DequeueBuffer()) == 0)
   {
     pVideoPicture->iFlags = 0;
 
-    m_minimum_buffer_level = (streambuffer ? m_minimum_buffer_level : 0.0f);
+    if (streambuffer && !m_buffer_level_ready)
+      SetStreamStartLevel(H265_PRE_DECODE_LEVEL);
+    m_buffer_level_ready = true;
+    m_minimum_buffer_level = 0.0f;
 
     m_tp_last_frame = std::chrono::system_clock::now();
 
@@ -4183,6 +4181,14 @@ void CAMLCodec::SetDrain(bool drain, bool inputEnd)
     m_tp_last_frame += now - std::max(m_tp_drain, m_tp_last_frame);
 
   m_drain = drain;
+}
+
+// `level` bytes of input the h265 stream decoder waits for before it runs
+void CAMLCodec::SetStreamStartLevel(uint32_t level)
+{
+  CSysfsPath pre_decode_buf_level{"/sys/module/amvdec_h265/parameters/pre_decode_buf_level"};
+  if (pre_decode_buf_level.Exists())
+    pre_decode_buf_level.Set(level);
 }
 
 void CAMLCodec::SetSpeed(int speed)
