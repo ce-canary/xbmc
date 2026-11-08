@@ -333,7 +333,7 @@ protected:
   bool InitSink();
   bool SendYieldDevice(bool yield);
   void DrainSink();
-  void UnconfigureSink();
+  void UnconfigureSink(bool drain = true);
   void Dispose();
   void LoadSettings(AEAudioFormat *format = NULL);
   void ValidateOutputDevices(bool saveChanges);
@@ -349,6 +349,7 @@ protected:
   void ReleaseHold();
   CActiveAEStream* CreateStream(MsgStreamNew *streamMsg);
   void DiscardStream(CActiveAEStream *stream);
+  void SetStreamTailEnd();
   void SFlushStream(CActiveAEStream *stream);
   void FlushEngine(bool discardOutput = false);
   void ClearDiscardedBuffers();
@@ -388,6 +389,7 @@ protected:
   unsigned int m_extErrorRetries{0};
   bool m_extDrain;
   XbmcThreads::EndTime<> m_extDrainTimer;
+  XbmcThreads::EndTime<> m_streamTailEnd;
   std::chrono::milliseconds m_extKeepConfig;
   bool m_extHoldConfig{false};
   AEAudioFormat m_extHoldFormat;
