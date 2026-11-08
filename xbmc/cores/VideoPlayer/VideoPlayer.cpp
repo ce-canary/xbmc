@@ -5372,6 +5372,8 @@ bool CVideoPlayer::OpenStream(CCurrentStream& current, int64_t demuxerId, int iS
       break;
     case StreamType::VIDEO:
       res = OpenVideoStream(hint, reset);
+      if (!res)
+        m_renderManager.VideoStreamClosed();
       // a presentation kept for this stream ends when no AML decoder claimed it
       aml_end_presentation(false);
       // Set the m_bFullScreenVideo flag now, before streamsReady, so the
@@ -5561,7 +5563,7 @@ bool CVideoPlayer::OpenVideoStream(CDVDStreamInfo& hint, bool reset)
                                                    (double)DVD_TIME_BASE * hint.fpsscale /
                                                    (hint.fpsrate * (hint.interlaced ? 2 : 1)));
 
-      m_renderManager.TriggerUpdateResolution(framerate, hint.width, hint.height, hint.stereo_mode);
+      m_renderManager.TriggerUpdateResolution(framerate);
     }
   }
 
@@ -5750,6 +5752,9 @@ bool CVideoPlayer::CloseStream(CCurrentStream& current, bool bWaitForBuffers)
       bWaitForBuffers = false;
     player->CloseStream(bWaitForBuffers);
   }
+
+  if (current.type == StreamType::VIDEO)
+    m_renderManager.VideoStreamClosed();
 
   current.Clear();
   return true;
@@ -7211,8 +7216,7 @@ unsigned int CVideoPlayer::GetOrientation() const
 
 void CVideoPlayer::TriggerUpdateResolution()
 {
-  std::string stereomode;
-  m_renderManager.TriggerUpdateResolution(0, 0, 0, stereomode);
+  m_renderManager.TriggerUpdateResolution(0.0f);
 }
 
 bool CVideoPlayer::IsRenderingVideo() const
