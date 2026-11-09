@@ -192,7 +192,8 @@ protected:
   //! Video-only tap: serve VIDEO capture requests from the just-presented frame.
   void ServiceVideoCaptures();
 
-  void SwitchResolution();
+  //! false when the switch waits for the user to pick a stereo mode
+  bool SwitchResolution();
   void UpdateLatencyTweak();
   //! Render thread: reads the refresh rate of the display mode when the mode changes or is applied
   //! again

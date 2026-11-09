@@ -111,6 +111,8 @@ public:
   //! Milliseconds a stage after the release (a deinterlacer) holds the frame before the one at
   //! `index` until that one is released, known for the next frame to queue and the last queued
   virtual double GetPresentHold(int index) const { return 0.0; }
+  //! Places the video of a configured stream in the final output mode, before its first frame
+  virtual void PlaceConfiguredVideo() {}
   // Render info, can be called before configure
   virtual CRenderInfo GetRenderInfo() { return CRenderInfo(); }
   virtual void Update() = 0;
