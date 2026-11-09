@@ -47,6 +47,31 @@ namespace
 {
 // the video start delay the player assumes for a renderer that cannot report its release lead
 constexpr double UNKNOWN_RELEASE_LEAD_MS = 100.0;
+
+RESOLUTION ChooseResolution(float fps, int width, int height, StreamHdrType hdrType, bool is3D)
+{
+  // a smaller clip of a disc takes the size of its main title
+  CSizeInt modeSize(width, height);
+  const DiscFormat disc = CServiceBroker::GetDataCacheCore().GetDiscFormat();
+  if (disc.width > width && disc.height > height)
+    modeSize = CSizeInt(disc.width, disc.height);
+  // Dolby Vision at 2160p50/60 needs the sink's 2160p60 capability
+  if (is3D ||
+      (hdrType == StreamHdrType::HDR_TYPE_DOLBYVISION && fps > 30.0f && modeSize.Height() >= 2160 &&
+       CServiceBroker::GetWinSystem()->GetDisplayHDRCapabilities().SupportsDolbyVision() !=
+           DolbyVisionFormat::DOLBYVISION_TYPE_4K60))
+    modeSize = CSizeInt(width, height);
+
+  const RESOLUTION res =
+      CResolutionUtils::ChooseBestResolution(fps, modeSize.Width(), modeSize.Height(), is3D);
+  // a whitelist with no mode of the disc's height chooses for the clip
+  if (modeSize.Height() > height &&
+      CServiceBroker::GetWinSystem()->GetGfxContext().GetResInfo(res).iScreenHeight <
+          modeSize.Height())
+    return CResolutionUtils::ChooseBestResolution(fps, width, height, is3D);
+
+  return res;
+}
 } // namespace
 
 class CRenderManager::CPresentThread : public CThread
@@ -942,8 +967,8 @@ RESOLUTION CRenderManager::GetResolution()
     return res;
 
   if (CServiceBroker::GetSettingsComponent()->GetSettings()->GetInt(CSettings::SETTING_VIDEOPLAYER_ADJUSTREFRESHRATE) != ADJUST_REFRESHRATE_OFF)
-    res = CResolutionUtils::ChooseBestResolution(m_fps, m_picture.iWidth, m_picture.iHeight,
-                                                 !m_picture.stereoMode.empty());
+    res = ChooseResolution(m_fps, m_picture.iWidth, m_picture.iHeight, m_picture.hdrType,
+                           !m_picture.stereoMode.empty());
 
   return res;
 }
@@ -1261,8 +1286,7 @@ bool CRenderManager::SwitchResolution(bool atConfigure)
   if (apply)
   {
     CServiceBroker::GetWinSystem()->GetGfxContext().SetHDRType(hdrType);
-    RESOLUTION res =
-        CResolutionUtils::ChooseBestResolution(fps, width, height, !stereoMode.empty());
+    const RESOLUTION res = ChooseResolution(fps, width, height, hdrType, !stereoMode.empty());
     // nothing places a kept picture in a mode of another layout
     const RESOLUTION_INFO current = CServiceBroker::GetWinSystem()->GetGfxContext().GetResInfo();
     const RESOLUTION_INFO next = CServiceBroker::GetWinSystem()->GetGfxContext().GetResInfo(res);
