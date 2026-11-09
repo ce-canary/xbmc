@@ -517,7 +517,7 @@ protected:
   double GetQueueTime();
   CacheInfo GetCachingTimes();
 
-  void FlushBuffers(double pts, bool accurate, bool sync);
+  void FlushBuffers(double pts, bool accurate, bool sync, bool nav = false);
 
   void HandleMessages();
   void HandlePlaySpeed();
@@ -730,6 +730,7 @@ protected:
   // the video player has a drain for the video input so far, and one that knows of its end
   bool m_videoDrainSent{false};
   bool m_videoInputEndSent{false};
+  bool m_playersFlushed{false};
 
   CEdl m_Edl;
   bool m_SkipCommercials;
