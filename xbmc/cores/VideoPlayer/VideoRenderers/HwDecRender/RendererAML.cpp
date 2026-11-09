@@ -96,6 +96,9 @@ bool CRendererAML::Configure(const VideoPicture &picture, float fps, unsigned in
   SetViewMode(m_videoSettings.m_ViewMode);
   ManageRenderArea();
 
+  CAMLVideoBuffer* amli = dynamic_cast<CAMLVideoBuffer*>(picture.videoBuffer);
+  m_configCodec = amli ? amli->m_amlCodec : nullptr;
+
   int color_transfer = 0;
   const bool dv_graphics =
       picture.hdrType == StreamHdrType::HDR_TYPE_DOLBYVISION && aml_dolby_vision_enabled();
@@ -369,6 +372,17 @@ void CRendererAML::Update()
 
   m_placedResolution = res;
   m_pendingGeometry = m_prevCodec.lock();
+}
+
+// amvideo turns a layer on at the first frame only when it was enabled before it
+void CRendererAML::PlaceConfiguredVideo()
+{
+  const std::shared_ptr<CAMLCodec> codec = m_configCodec.lock();
+  if (!codec || !codec->IsOpen() || !CAMLCodec::IsMainVideoHidden())
+    return;
+
+  ManageRenderArea();
+  PlaceVideo(*codec);
 }
 
 void CRendererAML::PlaceVideo(CAMLCodec& codec)
