@@ -2346,6 +2346,7 @@ bool CAMLCodec::OpenDecoder(CDVDStreamInfo &hints, bool doviIsFEL, const AMLVide
   m_speed = DVD_PLAYSPEED_NORMAL;
   m_drain = false;
   m_inputWritten = false;
+  m_inputEndKnown = false;
   m_inputEndSent = false;
   m_cur_pts = DVD_NOPTS_VALUE;
   m_dst_rect.SetRect(0, 0, 0, 0);
@@ -3521,6 +3522,7 @@ void CAMLCodec::Reset()
     m_dequeuedFrames.clear();
     m_lastQueued = {};
   }
+  m_inputEndKnown = false;
   m_inputEndSent = false;
   m_inputWritten = false;
   m_dll->codec_set_video_delay_limited_ms(&am_private->vcodec, 1000);
@@ -4088,10 +4090,10 @@ CDVDVideoCodec::VCReturn CAMLCodec::GetPicture(VideoPicture *pVideoPicture)
                    (status.status & VDEC_STAT_EOS) != 0;
   }
 
-  const bool draining = m_drain && (m_buffer_level_ready || m_inputEndSent);
+  const bool draining = m_drain && (m_buffer_level_ready || m_inputEndKnown);
 
   // no input comes to raise the buffer level after its end, and stream mode waits for no level
-  if ((m_inputEndSent || streambuffer ||
+  if ((m_inputEndKnown || streambuffer ||
        (m_buffer_level_ready && (buffer_level > m_minimum_buffer_level || queued_frames > 0))) &&
       (ret = DequeueBuffer()) == 0)
   {
@@ -4156,29 +4158,34 @@ CDVDVideoCodec::VCReturn CAMLCodec::GetPicture(VideoPicture *pVideoPicture)
 
 void CAMLCodec::SetDrain(bool drain, bool inputEnd)
 {
-  // a reset decoder holds nothing to mark, and a close right after a flush must not wait for it
+  // a reset decoder holds nothing to mark, and a close right after a flush must not wait for it;
+  // single mode has no scheduler to take the mark
   if (inputEnd && m_opened && m_inputWritten && !m_inputEndSent &&
-      am_private->gcodec.dec_mode == STREAM_TYPE_STREAM)
+      am_private->gcodec.dec_mode != STREAM_TYPE_SINGLE)
   {
-    // an end of bitstream nal completes the last picture, whose metadata is its last nal
-    std::vector<unsigned char> tail{0x00, 0x00, 0x01, HEVC_NAL_EOB_NUT << 1, 0x01};
-    tail.resize(HEVC_PADDING_SIZE);
-    am_packet_t* pkt = &am_private->am_pkt;
-    pkt->data = tail.data();
-    pkt->data_size = HEVC_PADDING_SIZE;
-    pkt->isvalid = 1;
-    // no pts and no header, these bytes are no packet
-    pkt->newflag = 0;
+    bool padded = true;
+    if (am_private->gcodec.dec_mode == STREAM_TYPE_STREAM)
+    {
+      // an end of bitstream nal completes the last picture, whose metadata is its last nal
+      std::vector<unsigned char> tail{0x00, 0x00, 0x01, HEVC_NAL_EOB_NUT << 1, 0x01};
+      tail.resize(HEVC_PADDING_SIZE);
+      am_packet_t* pkt = &am_private->am_pkt;
+      pkt->data = tail.data();
+      pkt->data_size = HEVC_PADDING_SIZE;
+      pkt->isvalid = 1;
+      // no pts and no header, these bytes are no packet
+      pkt->newflag = 0;
 
-    int loop = 0;
-    while (pkt->isvalid && loop < 100 && write_av_packet(am_private, pkt) == PLAYER_SUCCESS)
-      loop++;
+      int loop = 0;
+      while (pkt->isvalid && loop < 100 && write_av_packet(am_private, pkt) == PLAYER_SUCCESS)
+        loop++;
 
-    const bool padded = !pkt->isvalid;
-    pkt->isvalid = 0;
-    pkt->newflag = 1;
-    pkt->data = nullptr;
-    pkt->data_size = 0;
+      padded = !pkt->isvalid;
+      pkt->isvalid = 0;
+      pkt->newflag = 1;
+      pkt->data = nullptr;
+      pkt->data_size = 0;
+    }
 
     if (padded && m_dll->codec_set_eos(&am_private->vcodec, 1) == 0)
     {
@@ -4200,6 +4207,7 @@ void CAMLCodec::SetDrain(bool drain, bool inputEnd)
     m_tp_last_frame += now - std::max(m_tp_drain, m_tp_last_frame);
 
   m_drain = drain;
+  m_inputEndKnown = drain && (m_inputEndKnown || inputEnd);
 }
 
 // `level` bytes of input the h265 stream decoder waits for before it runs

@@ -219,6 +219,8 @@ private:
   std::atomic<bool> m_opened;
   bool             m_drain = false;
   bool             m_inputWritten{false};
+  // the end of the input, known until the next packet, sent to the decoder until its reset
+  bool             m_inputEndKnown{false};
   bool             m_inputEndSent{false};
   bool             m_setUp{false};
   uint64_t         m_holdGen{0};
