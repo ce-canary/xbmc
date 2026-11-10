@@ -50,11 +50,16 @@ constexpr double UNKNOWN_RELEASE_LEAD_MS = 100.0;
 
 RESOLUTION ChooseResolution(float fps, int width, int height, StreamHdrType hdrType, bool is3D)
 {
-  // a smaller clip of a disc takes the size of its main title
+  // a smaller clip of a disc takes the size of its main title, and a stream that may switch to a
+  // larger size takes that size
   CSizeInt modeSize(width, height);
-  const DiscFormat disc = CServiceBroker::GetDataCacheCore().GetDiscFormat();
-  if (disc.width > width && disc.height > height)
-    modeSize = CSizeInt(disc.width, disc.height);
+  CDataCacheCore& dataCache = CServiceBroker::GetDataCacheCore();
+  const DiscFormat disc = dataCache.GetDiscFormat();
+  for (const CSizeInt& larger : {CSizeInt(disc.width, disc.height), dataCache.GetVideoMaxSize()})
+  {
+    if (larger.Width() > modeSize.Width() && larger.Height() > modeSize.Height())
+      modeSize = larger;
+  }
   // Dolby Vision at 2160p50/60 needs the sink's 2160p60 capability
   if (is3D ||
       (hdrType == StreamHdrType::HDR_TYPE_DOLBYVISION && fps > 30.0f && modeSize.Height() >= 2160 &&
