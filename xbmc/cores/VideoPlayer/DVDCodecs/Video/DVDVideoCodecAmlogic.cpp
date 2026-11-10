@@ -62,7 +62,8 @@ void CAMLVideoBufferPool::Return(int id)
   std::unique_lock<CCriticalSection> lock(m_criticalSection);
   if (m_videoBuffers[id]->m_amlCodec)
   {
-    m_videoBuffers[id]->m_amlCodec->ReleaseFrame(m_videoBuffers[id]->m_bufferIndex, true);
+    m_videoBuffers[id]->m_amlCodec->ReleaseFrame(m_videoBuffers[id]->m_bufferIndex,
+                                                 m_videoBuffers[id]->m_resetEpoch, true);
     m_videoBuffers[id]->m_amlCodec = nullptr;
   }
   m_freeBuffers.push_back(id);
@@ -899,8 +900,8 @@ CDVDVideoCodec::VCReturn CDVDVideoCodecAmlogic::GetPicture(VideoPicture* pVideoP
     pVideoPicture->videoBuffer = m_videoBufferPool->Get();
     static_cast<CAMLVideoBuffer*>(pVideoPicture->videoBuffer)->Set(this, m_Codec,
      m_Codec->GetAmlDuration(), m_Codec->GetBufferIndex(),
-     m_Codec->IsProgressive(), m_metadataToken, m_frameMeta, m_sdrWhite, m_sdrGamma,
-     m_hints.hdrType, m_hints.colorTransferCharacteristic);
+     m_Codec->IsProgressive(), m_Codec->GetResetEpoch(), m_metadataToken, m_frameMeta, m_sdrWhite,
+     m_sdrGamma, m_hints.hdrType, m_hints.colorTransferCharacteristic);
   }
 
   // check for mpeg2 aspect ratio changes
