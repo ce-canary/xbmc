@@ -91,6 +91,7 @@ public:
   void          SetSpeed(int speed);
   void          SetDrain(bool drain);
   void          SendInputEnd();
+  bool          IsInputEnded() const { return m_inputEndSent; }
   void          SetDoviZeroLevel5(bool value);
   void          SetHevcMvPair(int doubleWriteMode, int pocOffset)
   {
@@ -202,7 +203,6 @@ private:
   std::string   GetVfmMap(const std::string &name);
   void          SetVfmMap(const std::string &name, const std::string &map);
   int           DequeueBuffer();
-  void          ClearInputEnd();
   unsigned int  GetDecoderVideoRate();
   std::string   GetHDRStaticMetadata(bool dv_enable);
 
