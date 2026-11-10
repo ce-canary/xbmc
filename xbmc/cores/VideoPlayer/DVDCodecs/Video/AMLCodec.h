@@ -101,7 +101,6 @@ public:
   void          SetHevcMvPairBaseLeft(bool baseLeft) { m_hevcMvPairBaseLeft = baseLeft; }
   void          SetVideoRect(const CRect &SrcRect, const CRect &DestRect);
   void          SetVideoRate(int videoRate);
-  uint64_t      GetOMXPts() const { return m_cur_pts; }
   uint32_t      GetBufferIndex() const { return m_bufferIndex; };
   bool          IsProgressive() const { return m_progressive; }
   uint32_t      GetResetEpoch() const { return m_resetEpoch; }
