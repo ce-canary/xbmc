@@ -1337,6 +1337,11 @@ void CRenderManager::VideoStreamClosed()
     m_fps = 0.0f;
     m_bTriggerUpdateResolution = false;
   }
+
+  // a picture kept on the plane is off the timeline of the next stream
+  std::unique_lock lock2(m_presentlock);
+  m_displayedPts = DVD_NOPTS_VALUE;
+  m_offTimelineSource = m_presentsource;
 }
 
 void CRenderManager::ToggleDebug()

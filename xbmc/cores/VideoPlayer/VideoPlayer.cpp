@@ -3156,6 +3156,12 @@ bool CVideoPlayer::IsBlurayJumpPending() const
 #endif
 }
 
+// the picture on screen is the last of the video input and stays up until the item ends
+bool CVideoPlayer::IsBlurayLastPictureHeld() const
+{
+  return m_videoDrainSent && !m_VideoPlayerVideo->HasData() && !m_VideoPlayerVideo->IsDraining();
+}
+
 double CVideoPlayer::GetBlurayPresentedTime()
 {
   // the frame on the plane holds its title time before the streams are in sync, and the
@@ -3171,6 +3177,15 @@ double CVideoPlayer::GetBlurayPresentedTime()
     if (!known)
       return DVD_NOPTS_VALUE;
     presented = m_clock.GetClock();
+  }
+  // once video has played out, the last picture of a held play item is shown at the clock until
+  // the item ends, one title tick before the next item starts
+  if (const auto itemEnd = GetBlurayItemEnd())
+  {
+    if (IsBlurayLastPictureHeld())
+      presented = std::max(presented, m_clock.GetClock());
+    const double tick = DVD_TIME_BASE * av_q2d(CDVDDemuxUtils::BLURAY_CLIP_TIME_BASE);
+    return std::min(presented + m_offset_pts, *itemEnd - tick);
   }
   return presented + m_offset_pts;
 }
@@ -3214,8 +3229,7 @@ void CVideoPlayer::ReportBlurayReadPresented()
                              m_CurrentAudio.syncState != IDVDStreamPlayer::SYNC_STARTING ||
                              m_VideoPlayerAudio->HasData();
   const bool videoLeft = m_CurrentVideo.id >= 0 && m_CurrentVideo.packets > 0 && clockCanStart &&
-                         (m_VideoPlayerVideo->HasData() || !m_videoDrainSent ||
-                          m_VideoPlayerVideo->IsDraining());
+                         !IsBlurayLastPictureHeld();
   if (bluray && !inSync(m_CurrentAudio) && !inSync(m_CurrentVideo) &&
       !m_VideoPlayerAudio->HasData() && !videoLeft)
     bluray->SetReadPresented();

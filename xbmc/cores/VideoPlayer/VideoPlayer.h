@@ -455,6 +455,7 @@ protected:
   bool IsBlurayJumpPending() const;
   bool PollBlurayEvents();
   std::optional<double> GetBlurayItemEnd() const;
+  bool IsBlurayLastPictureHeld() const;
   double GetBlurayPresentedTime();
   void ReportBlurayPresented();
   void ReportBlurayReadPresented();
