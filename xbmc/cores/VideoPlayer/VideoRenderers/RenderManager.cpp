@@ -1721,7 +1721,7 @@ CRenderManager::OnScreenClock CRenderManager::GetOnScreenClock()
 {
   std::unique_lock lock(m_presentlock);
 
-  return {GetVideoDelayedClock()};
+  return {GetVideoDelayedClock(), GetNextPictureSource() >= 0};
 }
 
 double CRenderManager::GetPresentedPts()
