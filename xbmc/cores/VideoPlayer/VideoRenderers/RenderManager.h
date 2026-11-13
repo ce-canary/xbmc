@@ -151,6 +151,24 @@ public:
    */
   double GetDisplayedPts();
 
+  struct OnScreenClock
+  {
+    double clock{DVD_NOPTS_VALUE};
+  };
+
+  /**
+   * The clock time of the picture on screen: the vsync-adjusted clock without the release lead,
+   * with the video delay
+   */
+  OnScreenClock GetOnScreenClock();
+
+  /**
+   * The time on screen: the displayed pts while it is the last picture known, else the on-screen
+   * clock floored at the displayed pts and capped at the next picture; DVD_NOPTS_VALUE while the
+   * displayed pts is unknown
+   */
+  double GetPresentedPts();
+
   /**
    * Video player call this on flush in order to discard any queued frames
    */
@@ -220,6 +238,11 @@ protected:
   //! Under m_statelock: the playing video has a refresh switch configured that
   //! UpdateResolution has yet to apply
   bool IsRefreshSwitchPending() const;
+  //! Under m_presentlock: the released frame not yet on the plane, else the first queued one, -1
+  //! for none
+  int GetNextPictureSource() const;
+  //! Under m_presentlock: the clock with its vsync adjust, less the applied video delay
+  double GetVideoDelayedClock() const;
   void CheckEnableClockSync();
 
   //! The vsync thread picks and presents; the render loop draws the frame it last presented
@@ -287,7 +310,8 @@ protected:
   //! Set by any thread at a mode apply, cleared by the render thread when it reads m_displayFps
   std::atomic_bool m_displayFpsStale{true};
   std::atomic_int m_videoDelay = {};
-  // the video delay the release and the clock sync phase use, presenter or render thread only
+  // the video delay the release and the clock sync phase use, set by the presenter or render
+  // thread under m_presentlock
   int m_appliedVideoDelay{0};
   std::atomic_bool m_videoDelayCommit{false};
 
