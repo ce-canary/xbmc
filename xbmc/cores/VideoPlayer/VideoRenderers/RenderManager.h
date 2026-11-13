@@ -154,11 +154,13 @@ public:
   struct OnScreenClock
   {
     double clock{DVD_NOPTS_VALUE};
+    bool hasNextPicture{false};
   };
 
   /**
    * The clock time of the picture on screen: the vsync-adjusted clock without the release lead,
-   * with the video delay
+   * with the video delay; and whether a picture is released or queued to follow the one on the
+   * plane
    */
   OnScreenClock GetOnScreenClock();
 
