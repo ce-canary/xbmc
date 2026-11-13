@@ -455,6 +455,7 @@ protected:
   void SendAudioInputEnd();
   bool PollBlurayEvents();
   std::optional<double> GetBlurayItemEnd() const;
+  double GetPictureClock();
   double GetBlurayPresentedTime();
   void ReportBlurayPresented();
   void ReportBlurayReadPresented();
