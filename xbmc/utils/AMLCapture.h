@@ -179,6 +179,10 @@ private:
     bool read{false};
     //! -1 for none
     int engine{-1};
+    //! width x height as vdin bounds it on the stream `bounded`
+    std::weak_ptr<CStream> bounded{};
+    int boundWidth{0};
+    int boundHeight{0};
   };
 
   struct Plan
@@ -211,10 +215,10 @@ private:
   //! Keeps a stream of input at least width x height running until the last lease is released.
   std::shared_ptr<void> Lease(AMLCaptureInput input, int width, int height);
   void CloseIdle();
-  //! `open` holds the open lock of `engine`, which an NV12 read releases once its stream runs; `use`
-  //! runs on buffer `index`, which is returned after it. `refused` tells that a refused open
-  //! changed the placement, so the reader reads again. With `logCause`, it logs why it gets no
-  //! frame
+  //! `open` holds the open lock of `engine`, which an NV12 read releases once its stream runs or
+  //! while its buffers grow; `use` runs on buffer `index`, which is returned after it. `refused`
+  //! tells that a refused open changed the placement, so the reader reads again. With `logCause`,
+  //! it logs why it gets no frame
   bool ReadStream(std::unique_lock<std::mutex>& open,
                   size_t engine,
                   AMLCaptureInput input,
