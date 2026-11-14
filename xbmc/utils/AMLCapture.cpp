@@ -719,7 +719,7 @@ public:
     NONE,
     //! another user owns the node's queue
     OWNED,
-    //! vdin runs for another user
+    //! vdin runs for another user, or the stream no longer runs
     BUSY,
     //! the node takes no turns
     NO_TURNS,
@@ -733,6 +733,7 @@ public:
                                        unsigned int buffers,
                                        int width,
                                        int height,
+                                       bool turns,
                                        int logLevel,
                                        Refusal& refusal);
   ~CStream();
@@ -740,12 +741,25 @@ public:
   void Stop();
   uint32_t GetInputs() const { return m_inputs; }
   uint32_t GetPixelFormat() const { return m_pixelFormat; }
+  int GetWidth() const { return m_width; }
+  int GetHeight() const { return m_height; }
   float GetFramePeriodMs() const { return m_framePeriodMs; }
+  bool IsScheduled() const { return m_scheduled; }
+  //! under the session lock
   bool Matches(uint32_t inputs, uint32_t pixelFormat, int width, int height) const
   {
-    return inputs == m_inputs && pixelFormat == m_pixelFormat && width == m_width &&
-           height == m_height;
+    return inputs == m_inputs && pixelFormat == m_pixelFormat && width == m_readWidth &&
+           height == m_readHeight;
   }
+  //! under the session lock
+  void SetReadSize(int width, int height)
+  {
+    m_readWidth = width;
+    m_readHeight = height;
+  }
+  //! Under the engine's open lock: vdin captures `inputs` in turn from its next round on. False
+  //! when the stream stopped or vdin kept the old turns; `refusal` tells why.
+  bool SetInputs(uint32_t inputs, int logLevel, Refusal& refusal);
   //! the stream calls `closed` once it is gone, after its node is closed
   void SetClosed(std::function<void()> closed) { m_closed = std::move(closed); }
   //! Takes the newest frame of `input` that holds width x height, or the running size when smaller;
@@ -761,17 +775,28 @@ public:
   int Export(unsigned int index) const;
 
 private:
+  //! the turns of `inputs` to vdin; 0, else the errno
+  int Schedule(uint32_t inputs);
   bool Queue(unsigned int index);
-  Wake Poll(int timeoutMs) const;
+  Wake Poll(AMLCaptureInput input, int timeoutMs) const;
 
   int m_fd{-1};
   int m_eventFd{-1};
-  uint32_t m_inputs{0};
+  //! per AMLCaptureInput, wakes its readers once it left the turns
+  std::array<int, 2> m_leaveFds{-1, -1};
+  //! changes under m_bufferLock
+  std::atomic<uint32_t> m_inputs{0};
   std::array<int, 2> m_ports{-1, -1};
+  //! guarded by m_bufferLock once the stream runs
   int m_entries{0};
+  bool m_scheduled{false};
   uint32_t m_pixelFormat{V4L2_PIX_FMT_NV12};
   int m_width{0};
   int m_height{0};
+  //! guarded by the session lock: the size its readers read at, below the stream's once inputs
+  //! left the turns
+  int m_readWidth{0};
+  int m_readHeight{0};
   int m_imageWidth{0};
   int m_imageHeight{0};
   int m_stride{0};
@@ -786,6 +811,7 @@ private:
   std::mutex m_bufferLock;
   std::vector<int> m_borrows;
   std::vector<std::chrono::steady_clock::time_point> m_stamps;
+  std::vector<int> m_entryCounts;
   std::array<int, 2> m_parked{-1, -1};
 };
 
@@ -795,6 +821,7 @@ std::shared_ptr<CAMLCapture::CStream> CAMLCapture::CStream::Open(const AMLCaptur
                                                                  unsigned int buffers,
                                                                  int width,
                                                                  int height,
+                                                                 bool turns,
                                                                  int logLevel,
                                                                  Refusal& refusal)
 {
@@ -802,18 +829,15 @@ std::shared_ptr<CAMLCapture::CStream> CAMLCapture::CStream::Open(const AMLCaptur
   stream->m_inputs = inputs;
   stream->m_ports = device.inputs;
   int index = -1;
-  CaptureSchedule schedule;
   for (AMLCaptureInput input : INPUTS)
   {
     if (!(inputs & Bit(input)))
       continue;
     if (!device.Offers(input))
       return {};
-    const int port = device.inputs[static_cast<size_t>(input)];
     if (index < 0)
-      index = port;
+      index = device.inputs[static_cast<size_t>(input)];
     stream->m_entries++;
-    schedule.inputs[schedule.count++] = static_cast<uint32_t>(port);
   }
   if (index < 0)
     return {};
@@ -823,7 +847,10 @@ std::shared_ptr<CAMLCapture::CStream> CAMLCapture::CStream::Open(const AMLCaptur
   stream->m_height = height;
   stream->m_fd = open(device.path.c_str(), O_RDWR | O_NONBLOCK | O_CLOEXEC);
   stream->m_eventFd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
-  if (stream->m_fd < 0 || stream->m_eventFd < 0)
+  for (int& fd : stream->m_leaveFds)
+    fd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+  if (stream->m_fd < 0 || stream->m_eventFd < 0 || stream->m_leaveFds[0] < 0 ||
+      stream->m_leaveFds[1] < 0)
   {
     CLog::Log(logLevel, "CAMLCapture::{}: cannot open {}: {}", __FUNCTION__, device.path,
               strerror(errno));
@@ -908,6 +935,7 @@ std::shared_ptr<CAMLCapture::CStream> CAMLCapture::CStream::Open(const AMLCaptur
   }
   stream->m_borrows.resize(stream->m_maps.size());
   stream->m_stamps.resize(stream->m_maps.size());
+  stream->m_entryCounts.resize(stream->m_maps.size());
 
   for (unsigned int i = 0; i < stream->m_maps.size(); i++)
   {
@@ -915,20 +943,13 @@ std::shared_ptr<CAMLCapture::CStream> CAMLCapture::CStream::Open(const AMLCaptur
       return {};
   }
 
-  // vdin takes turns only from the queue's owner before it streams; one input needs none
-  if (stream->m_entries > 1)
+  // vdin takes turns only from the queue's owner; one input takes them where the node does, so
+  // inputs join the running stream
+  if (stream->m_entries > 1 || turns)
   {
-    v4l2_ext_control control{};
-    control.id = CID_CAPTURE_INPUT_SCHEDULE;
-    control.size = sizeof(schedule);
-    control.ptr = &schedule;
-    v4l2_ext_controls controls{};
-    controls.which = V4L2_CTRL_WHICH_CUR_VAL;
-    controls.count = 1;
-    controls.controls = &control;
-    if (ioctl(stream->m_fd, VIDIOC_S_EXT_CTRLS, &controls) < 0)
+    const int error = stream->Schedule(inputs);
+    if (error != 0)
     {
-      const int error = errno;
       if (error == EBUSY)
         refusal = Refusal::OWNED;
       else if (error == EOPNOTSUPP)
@@ -938,6 +959,7 @@ std::shared_ptr<CAMLCapture::CStream> CAMLCapture::CStream::Open(const AMLCaptur
                   inputs, strerror(error));
       return {};
     }
+    stream->m_scheduled = true;
   }
 
   uint32_t type = BUFFER_TYPE;
@@ -967,6 +989,11 @@ CAMLCapture::CStream::~CStream()
     close(m_fd);
   if (m_eventFd >= 0)
     close(m_eventFd);
+  for (int fd : m_leaveFds)
+  {
+    if (fd >= 0)
+      close(fd);
+  }
   if (m_closed)
     m_closed();
 }
@@ -992,6 +1019,76 @@ void CAMLCapture::CStream::Stop()
   }
 }
 
+int CAMLCapture::CStream::Schedule(uint32_t inputs)
+{
+  CaptureSchedule schedule;
+  for (AMLCaptureInput input : INPUTS)
+  {
+    if (inputs & Bit(input))
+      schedule.inputs[schedule.count++] =
+          static_cast<uint32_t>(m_ports[static_cast<size_t>(input)]);
+  }
+  v4l2_ext_control control{};
+  control.id = CID_CAPTURE_INPUT_SCHEDULE;
+  control.size = sizeof(schedule);
+  control.ptr = &schedule;
+  v4l2_ext_controls controls{};
+  controls.which = V4L2_CTRL_WHICH_CUR_VAL;
+  controls.count = 1;
+  controls.controls = &control;
+  return ioctl(m_fd, VIDIOC_S_EXT_CTRLS, &controls) == 0 ? 0 : errno;
+}
+
+bool CAMLCapture::CStream::SetInputs(uint32_t inputs, int logLevel, Refusal& refusal)
+{
+  std::lock_guard lock(m_bufferLock);
+
+  // the frames of a leaving input go back before vdin drops it; an input that joins counts from
+  // vdin's answer on
+  const uint32_t running = m_inputs;
+  m_inputs = running & inputs;
+  for (AMLCaptureInput input : INPUTS)
+  {
+    int& parked = m_parked[static_cast<size_t>(input)];
+    if ((m_inputs & Bit(input)) || parked < 0)
+      continue;
+    if (m_borrows[parked] == 0)
+      Queue(static_cast<unsigned int>(parked));
+    parked = -1;
+  }
+
+  const int error = m_stopped ? 0 : Schedule(inputs);
+  if (!m_stopped && error == 0)
+  {
+    m_inputs = inputs;
+    m_entries = std::popcount(inputs);
+    for (AMLCaptureInput input : INPUTS)
+    {
+      const int fd = m_leaveFds[static_cast<size_t>(input)];
+      uint64_t wake = 1;
+      ssize_t done = 0;
+      if (running & ~inputs & Bit(input))
+        done = write(fd, &wake, sizeof(wake));
+      else if (inputs & ~running & Bit(input))
+        done = read(fd, &wake, sizeof(wake));
+      if (done < 0 && errno != EAGAIN)
+        CLog::Log(LOGDEBUG, "CAMLCapture::{}: wake failed: {}", __FUNCTION__, strerror(errno));
+    }
+    CLog::Log(LOGINFO, "CAMLCapture::{}: inputs {:#x} take turns", __FUNCTION__, inputs);
+    return true;
+  }
+
+  m_inputs = running;
+  if (error == EBUSY)
+    refusal = Refusal::BUSY;
+  else if (error == EOPNOTSUPP)
+    refusal = Refusal::NO_TURNS;
+  else if (error != 0)
+    CLog::Log(logLevel, "CAMLCapture::{}: turns of inputs {:#x} refused: {}", __FUNCTION__, inputs,
+              strerror(error));
+  return false;
+}
+
 bool CAMLCapture::CStream::Queue(unsigned int index)
 {
   if (m_stopped)
@@ -1007,15 +1104,17 @@ bool CAMLCapture::CStream::Queue(unsigned int index)
   return ioctl(m_fd, VIDIOC_QBUF, &buffer) == 0;
 }
 
-CAMLCapture::CStream::Wake CAMLCapture::CStream::Poll(int timeoutMs) const
+CAMLCapture::CStream::Wake CAMLCapture::CStream::Poll(AMLCaptureInput input, int timeoutMs) const
 {
-  pollfd fds[] = {{m_fd, POLLIN, 0}, {m_eventFd, POLLIN, 0}};
+  pollfd fds[] = {{m_fd, POLLIN, 0},
+                  {m_eventFd, POLLIN, 0},
+                  {m_leaveFds[static_cast<size_t>(input)], POLLIN, 0}};
   int ret = -1;
   do
-    ret = poll(fds, 2, timeoutMs);
+    ret = poll(fds, 3, timeoutMs);
   while (ret < 0 && errno == EINTR);
 
-  if (m_stopped || (fds[1].revents & POLLIN))
+  if (m_stopped || (fds[1].revents & POLLIN) || (fds[2].revents & POLLIN))
     return Wake::STOPPED;
   if (fds[0].revents & POLLERR)
     return Wake::LOST;
@@ -1027,7 +1126,7 @@ bool CAMLCapture::CStream::Take(AMLCaptureInput input, unsigned int& index)
   std::lock_guard lock(m_bufferLock);
 
   // a DQBUF on an empty queue logs in the driver, so every one waits for poll
-  while (Poll(0) == Wake::FRAME)
+  while (Poll(input, 0) == Wake::FRAME)
   {
     v4l2_plane plane{};
     v4l2_buffer buffer{};
@@ -1040,10 +1139,12 @@ bool CAMLCapture::CStream::Take(AMLCaptureInput input, unsigned int& index)
 
     const unsigned int next = buffer.index;
     int tag = -1;
+    int entries = 0;
     if (buffer.flags & V4L2_BUF_FLAG_TIMECODE)
     {
-      // the node input vdin filled it from
+      // the node input and the length of the turns vdin filled it under
       const auto& turn = buffer.timecode.userbits;
+      entries = static_cast<int>(turn[1]);
       for (AMLCaptureInput tap : INPUTS)
       {
         if ((m_inputs & Bit(tap)) && m_ports[static_cast<size_t>(tap)] == static_cast<int>(turn[0]))
@@ -1062,14 +1163,17 @@ bool CAMLCapture::CStream::Take(AMLCaptureInput input, unsigned int& index)
     m_stamps[next] =
         std::chrono::steady_clock::time_point(std::chrono::seconds(buffer.timestamp.tv_sec) +
                                               std::chrono::microseconds(buffer.timestamp.tv_usec));
+    m_entryCounts[next] = entries;
   }
   int& parked = m_parked[static_cast<size_t>(input)];
   if (parked < 0)
     return false;
 
   // vdin hands a frame over at the vsync that ends it, and each input takes its turn once
-  // per round of the schedule, so a newer frame of the input is done after that
-  const std::chrono::duration<float, std::milli> maxAge((m_entries + 1) * m_framePeriodMs);
+  // per round of the schedule, the frame's or the current one, so a newer frame of the input is
+  // done after the longer round
+  const int round = std::max(m_entryCounts[parked], m_entries);
+  const std::chrono::duration<float, std::milli> maxAge((round + 1) * m_framePeriodMs);
   if (m_stopped || std::chrono::steady_clock::now() - m_stamps[parked] >= maxAge)
   {
     if (m_borrows[parked] == 0)
@@ -1106,7 +1210,7 @@ CAMLCapture::CStream::Wake CAMLCapture::CStream::Wait(AMLCaptureInput input,
     const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(
                           end - std::chrono::steady_clock::now())
                           .count();
-    const Wake wake = Poll(static_cast<int>(std::max<int64_t>(left, 0)));
+    const Wake wake = Poll(input, static_cast<int>(std::max<int64_t>(left, 0)));
     if (wake != Wake::FRAME)
       return wake;
 
@@ -1322,6 +1426,7 @@ std::shared_ptr<CAMLCapture::CStream> CAMLCapture::TakeStream(size_t engine)
   if (stream)
   {
     m_closing++;
+    m_streamsChanged.notify_all();
     // a reader may still convert from it, so the node closes with its last holder
     stream->SetClosed(
         [weak = weak_from_this()]
@@ -1694,6 +1799,8 @@ bool CAMLCapture::ReadStream(std::unique_lock<std::mutex>& open,
   const AMLCaptureDevice& device = FindDevices()[engine];
   const bool shot = pixelFormat == PIX_FMT_YUV422_10P;
   uint32_t inputs = Bit(input);
+  bool update = false;
+  bool turns = false;
   std::shared_ptr<CStream> stream;
   std::shared_ptr<CStream> stale;
   AMLCaptureSource source;
@@ -1731,8 +1838,19 @@ bool CAMLCapture::ReadStream(std::unique_lock<std::mutex>& open,
       width = plan.width;
       height = plan.height;
     }
+    turns = !shot && !node.unscheduled;
     if (node.stream && !node.stream->Matches(inputs, pixelFormat, width, height))
-      stale = TakeStream(engine);
+    {
+      const uint32_t replaced = node.stream->GetInputs();
+      const int streamWidth = node.stream->GetWidth();
+      const int streamHeight = node.stream->GetHeight();
+      update = node.stream->IsScheduled() && turns && !(node.busy & plans[engine].inputs) &&
+               inputs != replaced && pixelFormat == node.stream->GetPixelFormat() &&
+               ((width == streamWidth && height == streamHeight) ||
+                (!(inputs & ~replaced) && width <= streamWidth && height <= streamHeight));
+      if (!update)
+        stale = TakeStream(engine);
+    }
     stream = node.stream;
     // the metadata object changes with the dynamic payloads, the statics rarely
     if (meta != m_staticsMeta &&
@@ -1767,37 +1885,54 @@ bool CAMLCapture::ReadStream(std::unique_lock<std::mutex>& open,
   Close(stale);
   stale.reset();
 
-  if (!stream)
+  if (!stream || update)
   {
     uint32_t epoch = 0;
     {
       std::unique_lock lock(m_lock);
-      m_streamsChanged.wait(lock, [this] { return m_closing == 0; });
+      // the stream a reader updates holds m_closing up once taken, until the reader lets it go
+      m_streamsChanged.wait(lock,
+                            [&] { return m_closing == 0 || (update && node.stream != stream); });
+      if (update && node.stream != stream)
+      {
+        refused = true;
+        return false;
+      }
       if (!CanRead(input))
         return Unreadable(logCause);
       epoch = m_displayEpoch;
     }
 
     CStream::Refusal refusal = CStream::Refusal::NONE;
+    bool started = false;
     const int logLevel = node.openFailed ? LOGDEBUG : LOGWARNING;
-    const unsigned int buffers =
-        shot
-            ? SHOT_BUFFERS
-            : BUFFERS_PER_INPUT * static_cast<unsigned int>(std::popcount(inputs)) + STREAM_BUFFERS;
-    stream = CStream::Open(device, inputs, pixelFormat, buffers, width, height, logLevel, refusal);
+    if (update)
+      started = stream->SetInputs(inputs, logLevel, refusal);
+    else
+    {
+      // inputs join a stream that takes turns while it runs, so it holds buffers for every input
+      // of the node
+      const auto carried = static_cast<unsigned int>(
+          turns ? std::ranges::count_if(INPUTS, [&device](AMLCaptureInput tap)
+                                        { return device.Offers(tap); })
+                : std::popcount(inputs));
+      const unsigned int buffers =
+          shot ? SHOT_BUFFERS : BUFFERS_PER_INPUT * carried + STREAM_BUFFERS;
+      stream = CStream::Open(device, inputs, pixelFormat, buffers, width, height, turns, logLevel,
+                             refusal);
+      started = stream != nullptr;
+    }
     const bool busy = refusal == CStream::Refusal::OWNED || refusal == CStream::Refusal::BUSY;
-    if (!busy)
-      node.openFailed = !stream;
 
     std::lock_guard lock(m_lock);
     if (shot)
       refused = !stream;
     else
     {
-      // a mode set meanwhile refuses an open too
-      const bool ours = epoch != m_displayEpoch;
+      // a mode set or a sweep of the stream meanwhile refuses too
+      const bool ours = epoch != m_displayEpoch || (update && node.stream != stream);
       // an open ends the refusals of its inputs, and of all inputs when another user owned the node
-      if (stream)
+      if (started)
       {
         node.busy = node.owned ? 0 : node.busy & ~inputs;
         node.owned = false;
@@ -1829,6 +1964,19 @@ bool CAMLCapture::ReadStream(std::unique_lock<std::mutex>& open,
           consumer.engine = -1;
       }
     }
+    // a sweep or a mode set took the stream meanwhile
+    if (update && node.stream != stream)
+    {
+      refused = true;
+      return false;
+    }
+    if (started)
+      stream->SetReadSize(width, height);
+    if (!busy)
+      node.openFailed = !started;
+    // vdin kept the old turns
+    if (update && !started && (refused || !(stream->GetInputs() & Bit(input))))
+      return false;
     if (!stream)
       return false;
     // a stream opened across a mode set still holds the old mode
