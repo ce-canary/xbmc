@@ -283,9 +283,21 @@ void CEngineStats::GetSyncInfo(CAESyncInfo& info, CActiveAEStream *stream)
       info.state = str.m_syncState;
       info.syncErrorHandedOver = str.m_syncErrorHandedOver;
       info.rr = str.m_resampleRatio;
+      str.m_errorTimeTaken = str.m_errorTime;
       return;
     }
   }
+}
+
+bool CEngineStats::IsSyncErrorTaken(CActiveAEStream* stream)
+{
+  std::unique_lock lock(m_lock);
+  for (const auto& str : m_streamStats)
+  {
+    if (str.m_streamId == stream->m_id)
+      return str.m_errorTimeTaken == str.m_errorTime;
+  }
+  return true;
 }
 
 float CEngineStats::GetCacheTime(CActiveAEStream *stream)
@@ -488,7 +500,10 @@ void CActiveAE::StateMachine(int signal, Protocol *port, Message *msg)
           // a resume dropped while not configured still ends the player's pause
           CActiveAEStream* stream = *reinterpret_cast<CActiveAEStream**>(msg->data);
           if (m_stats.TakeSyncPaused(stream) || stream->m_paused)
+          {
             stream->m_syncState = CAESyncInfo::AESyncState::SYNC_START;
+            stream->m_lateStartHandedOver = false;
+          }
           stream->m_paused = false;
           break;
         }
@@ -823,7 +838,10 @@ void CActiveAE::StateMachine(int signal, Protocol *port, Message *msg)
         case CActiveAEControlProtocol::RESUMESTREAM:
           stream = *(CActiveAEStream**)msg->data;
           if (m_stats.TakeSyncPaused(stream) || stream->m_paused)
+          {
             stream->m_syncState = CAESyncInfo::AESyncState::SYNC_START;
+            stream->m_lateStartHandedOver = false;
+          }
           stream->m_paused = false;
           streaming = true;
           m_sink.m_controlPort.SendOutMessage(CSinkControlProtocol::STREAMING, &streaming, sizeof(bool));
@@ -1080,7 +1098,8 @@ void CActiveAE::StateMachine(int signal, Protocol *port, Message *msg)
         case CActiveAEControlProtocol::RESUMESTREAM:
           CActiveAEStream *stream;
           stream = *(CActiveAEStream**)msg->data;
-          m_stats.TakeSyncPaused(stream);
+          if (m_stats.TakeSyncPaused(stream) || stream->m_paused)
+            stream->m_lateStartHandedOver = false;
           stream->m_paused = false;
           stream->m_syncState = CAESyncInfo::AESyncState::SYNC_START;
           m_state = AE_TOP_CONFIGURED_PLAY;
@@ -1701,6 +1720,7 @@ void CActiveAE::SFlushStream(CActiveAEStream *stream)
   m_stats.TakeSyncPaused(stream);
   stream->m_paused = false;
   stream->m_syncState = CAESyncInfo::AESyncState::SYNC_START;
+  stream->m_lateStartHandedOver = false;
   stream->m_syncError.Flush();
   stream->ResetFreeBuffers();
 
@@ -2677,7 +2697,6 @@ CSampleBuffer* CActiveAE::SyncStream(CActiveAEStream *stream)
     stream->m_syncError.Flush(100ms);
     stream->m_processingBuffers->SetRR(1.0, m_settings.atempoThreshold);
     stream->m_resampleIntegral = 0;
-    stream->m_lateStartHandedOver = false;
     stream->m_pauseBurstCarry = 0.0;
     stream->m_silentSinceSyncStart = true;
     stream->m_syncSinkReports = m_stats.GetSinkReports();
@@ -2703,9 +2722,14 @@ CSampleBuffer* CActiveAE::SyncStream(CActiveAEStream *stream)
   std::chrono::milliseconds timeout = (stream->m_syncState != CAESyncInfo::AESyncState::SYNC_INSYNC)
                                           ? 100ms
                                           : stream->GetErrorInterval();
-  bool newerror = stream->m_syncError.Get(error, timeout);
+  // an error handed to the player stays reported until the player reads it, also across a start
+  // sync, as the player applies one it read before the start only at its next packet; it drops
+  // one at a pause or flush, and no packet follows a drain to read or apply it
+  const bool handedOver = stream->m_lateStartHandedOver && !stream->m_drain;
+  bool newerror =
+      (!handedOver || m_stats.IsSyncErrorTaken(stream)) && stream->m_syncError.Get(error, timeout);
 
-  if (newerror && stream->m_lateStartHandedOver)
+  if (newerror && handedOver)
   {
     // Mostly averaged before the player moved its clock to the late audio, so neither acted upon
     // nor reported.
