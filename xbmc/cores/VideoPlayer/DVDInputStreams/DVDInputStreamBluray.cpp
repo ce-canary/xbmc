@@ -468,6 +468,8 @@ void CDVDInputStreamBluray::ReleaseTitle()
 {
   const int totalTime = GetTotalTime();
   FreeTitleInfo();
+  EMPTY_QUEUE(m_clipQueue);
+  m_nMVCClip = nullptr;
   m_endedTitleTime = totalTime;
 }
 
@@ -1791,6 +1793,9 @@ MenuType CDVDInputStreamBluray::GetSupportedMenuType()
 bool CDVDInputStreamBluray::ProcessItem(int playitem)
 {
   FreeTitleInfo();
+  m_bMVCPlayback = false;
+  m_hasMVCExtension = false;
+  EMPTY_QUEUE(m_clipQueue);
 
   m_titleInfo = bd_get_playlist_info(m_bd, playitem, m_angle);
 
@@ -1877,7 +1882,7 @@ bool CDVDInputStreamBluray::OpenNextStream()
 bool CDVDInputStreamBluray::OpenMVCDemux(int playItem)
 {
   MPLS_PL *pl = bd_get_title_mpls(m_bd);
-  if (!pl)
+  if (!pl || !m_titleInfo)
     return false;
 
   std::string strFileName;
