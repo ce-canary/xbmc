@@ -184,6 +184,13 @@ bool aml_support_h264mvc()
   return (has_h264mvc == 1);
 }
 
+bool aml_h264mvc_3d_enabled()
+{
+  return aml_support_h264mvc() && static_cast<CWinSystemAmlogic*>(CServiceBroker::GetWinSystem())
+                                      ->GetAmlDisplay()
+                                      ->aml_display_support_3d();
+}
+
 bool aml_support_hevc_mv_pair()
 {
   static int has_hevc_mv_pair = -1;
