@@ -2325,15 +2325,16 @@ CDemuxStream* CDVDDemuxFFmpeg::AddStream(int streamIdx)
         if (av_dict_get(pStream->metadata, "title", NULL, 0))
           st->m_description = av_dict_get(pStream->metadata, "title", NULL, 0)->value;
 
+        // a Blu-ray playlist decided its MVC join when it opened
+        const std::shared_ptr<CDVDInputStream::IExtentionStream> pExt =
+            std::dynamic_pointer_cast<CDVDInputStream::IExtentionStream>(m_pInput);
         if (pStream->codecpar->codec_id == AV_CODEC_ID_H264 &&
-            static_cast<CWinSystemAmlogic*>(CServiceBroker::GetWinSystem())->GetAmlDisplay()->aml_display_support_3d() &&
-            aml_support_h264mvc())
+            ((pExt && pExt->HasExtention()) || aml_h264mvc_3d_enabled()))
         {
           if (CDVDCodecUtils::IsH264AnnexB(m_pFormatContext->iformat->name, pStream))
           {
             int mvcIndex;
             AVStream *mvcStream = nullptr;
-            const std::shared_ptr<CDVDInputStream::IExtentionStream> pExt = std::dynamic_pointer_cast<CDVDInputStream::IExtentionStream>(m_pInput);
 
             if (pExt && pExt->HasExtention())
             {
