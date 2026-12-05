@@ -20,6 +20,7 @@
 #include "filesystem/SpecialProtocol.h"
 #include "settings/Settings.h"
 #include "settings/SettingsComponent.h"
+#include "utils/AMLUtils.h"
 #include "utils/Geometry.h"
 #include "utils/LanguageTag.h"
 #include "utils/StringUtils.h"
@@ -1799,7 +1800,7 @@ bool CDVDInputStreamBluray::ProcessItem(int playitem)
 
   m_titleInfo = bd_get_playlist_info(m_bd, playitem, m_angle);
 
-  if (!m_bMVCDisabled)
+  if (!m_bMVCDisabled && aml_h264mvc_3d_enabled())
   {
     MPLS_PL * mpls = bd_get_title_mpls(m_bd);
     if (mpls)
