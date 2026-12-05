@@ -753,6 +753,7 @@ void CDVDInputStreamBluray::DisableExtention()
   CloseMVCDemux();
   m_bMVCDisabled = true;
   m_bMVCPlayback = false;
+  m_hasMVCExtension = false;
 }
 
 // counted after the events of the read have opened their clip spans
