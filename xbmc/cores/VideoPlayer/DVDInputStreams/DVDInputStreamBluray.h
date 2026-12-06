@@ -50,6 +50,8 @@ extern "C"
 #define HDMV_PID_PG_HDR_LAST      0x12bf
 #define HDMV_PID_IG_FIRST         0x1400
 #define HDMV_PID_IG_LAST          0x141f
+#define HDMV_PID_SEC_VIDEO_FIRST  0x1b00
+#define HDMV_PID_SEC_VIDEO_LAST   0x1b1f
 
 class CDVDOverlayImage;
 class IVideoPlayer;
