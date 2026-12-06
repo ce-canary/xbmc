@@ -2015,6 +2015,15 @@ CDemuxStream* CDVDDemuxFFmpeg::AddStream(int streamIdx)
         return nullptr;
       }
     }
+
+    // kodi has no picture-in-picture presentation
+    if (pStream->id >= HDMV_PID_SEC_VIDEO_FIRST && pStream->id <= HDMV_PID_SEC_VIDEO_LAST &&
+        m_pInput->IsStreamType(DVDSTREAM_TYPE_BLURAY))
+    {
+      CLog::Log(LOGDEBUG, "CDVDDemuxFFmpeg::AddStream - discarding picture-in-picture stream");
+      pStream->discard = AVDISCARD_ALL;
+      return nullptr;
+    }
 #endif
 
     CDemuxStream* stream = nullptr;
