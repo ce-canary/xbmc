@@ -879,7 +879,7 @@ int write_av_packet(am_private_t *para, am_packet_t *pkt)
 }
 
 /*************************************************************************/
-static int m4s2_dx50_mp4v_add_header(am_private_t *para, unsigned char *buf, int size,  am_packet_t *pkt)
+static int first_frame_add_header(am_private_t *para, unsigned char *buf, int size,  am_packet_t *pkt)
 {
   hdr_buf_t *hdr = &para->hdr_buf;
 
@@ -889,7 +889,7 @@ static int m4s2_dx50_mp4v_add_header(am_private_t *para, unsigned char *buf, int
 
       hdr->data = (char*)malloc(size);
       if (!hdr->data) {
-          CLog::Log(LOGDEBUG, "[m4s2_dx50_add_header] NOMEM!");
+          CLog::Log(LOGDEBUG, "[first_frame_add_header] NOMEM!");
           return PLAYER_FAILED;
       }
   }
@@ -902,7 +902,7 @@ static int m4s2_dx50_mp4v_add_header(am_private_t *para, unsigned char *buf, int
 static int m4s2_dx50_mp4v_write_header(am_private_t *para, am_packet_t *pkt)
 {
     CLog::Log(LOGDEBUG, "m4s2_dx50_mp4v_write_header");
-    return m4s2_dx50_mp4v_add_header(para, para->extradata.GetData(), para->extradata.GetSize(), pkt);
+    return first_frame_add_header(para, para->extradata.GetData(), para->extradata.GetSize(), pkt);
 }
 
 static int mjpeg_data_prefeeding(am_packet_t *pkt)
@@ -1820,7 +1820,11 @@ int pre_header_feeding(am_private_t *para, am_packet_t *pkt)
         if (para->video_format == VFORMAT_H264 ||
             para->video_format == VFORMAT_H264_4K2K ||
             para->video_format == VFORMAT_H264MVC) {
-            ret = h264_write_header(para, pkt);
+            if (para->vcodec.dec_mode == STREAM_TYPE_FRAME)
+                ret = first_frame_add_header(para, para->extradata.GetData(),
+                                             para->extradata.GetSize(), pkt);
+            else
+                ret = h264_write_header(para, pkt);
             if (ret != PLAYER_SUCCESS) {
                 return ret;
             }
