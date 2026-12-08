@@ -59,6 +59,8 @@ public:
   static double FrameRateFromStatistics(const std::string& frames, const std::string& duration);
   //! Time base of Blu-ray clip times (90 kHz)
   static const AVRational BLURAY_CLIP_TIME_BASE;
+  //! Seconds before the title start that the preroll clamp of BlurayTitleTime puts at zero
+  static constexpr double BLURAY_PREROLL = 0.5;
   //! Title time (DVD_TIME_BASE) of timestamp `ts` of `stream`, read in a Blu-ray clip from
   //! `inTime` that plays at `startTime` of the title (both 90 kHz); `clampPreroll` puts the
   //! half second before the title start at zero
