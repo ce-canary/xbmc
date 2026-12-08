@@ -37,6 +37,7 @@ public:
   CDemuxStreamSSIF() {};
   ~CDemuxStreamSSIF() { Flush(); }
 
+  //! the next packet to deliver, or nullptr while no complete pair is ready
   DemuxPacket* AddPacket(DemuxPacket* &scrPkt);
   void Flush();
   void SetH264StreamId(int id) { m_h264StreamId = id; };

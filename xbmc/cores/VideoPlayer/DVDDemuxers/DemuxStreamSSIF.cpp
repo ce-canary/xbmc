@@ -146,7 +146,7 @@ DemuxPacket* CDemuxStreamSSIF::GetMVCPacket()
 #if defined(DEBUG_VERBOSE)
   CLog::Log(LOGDEBUG, ">>> MVC waiting. MVC({}) H264({})", m_MVCqueue.size(), m_H264queue.size());
 #endif
-  return CDVDDemuxUtils::AllocateDemuxPacket(0);
+  return nullptr;
 }
 
 void CDemuxStreamSSIF::AddMVCExtPacket(DemuxPacket* &mvcExtPkt)
