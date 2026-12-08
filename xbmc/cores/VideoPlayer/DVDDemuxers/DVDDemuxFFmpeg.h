@@ -143,7 +143,7 @@ protected:
   AVDictionary* GetFFMpegOptionsFromInput();
   double ConvertTimestamp(int64_t pts, int den, int num);
 #ifdef HAVE_LIBBLURAY
-  void ConvertBlurayTimestamps(DemuxPacket* packet, const AVStream* stream);
+  int ConvertBlurayTimestamps(DemuxPacket* packet, const AVStream* stream);
 #endif
   bool IsProgramChange();
   unsigned int HLSSelectProgram();

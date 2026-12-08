@@ -257,7 +257,7 @@ double CDVDDemuxUtils::BlurayTitleTime(
 
   double timestamp =
       static_cast<double>(clipTime + start) * stream->time_base.num / stream->time_base.den;
-  if (clampPreroll && timestamp < 0 && timestamp + 0.5 > 0)
+  if (clampPreroll && timestamp < 0 && timestamp + BLURAY_PREROLL > 0)
     timestamp = 0;
 
   return timestamp * DVD_TIME_BASE;
