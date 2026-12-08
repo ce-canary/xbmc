@@ -1126,8 +1126,9 @@ double CDVDDemuxFFmpeg::ConvertTimestamp(int64_t pts, int den, int num)
 
 #ifdef HAVE_LIBBLURAY
 // Puts a packet on title time from the clip it was read in. This replaces the start term of
-// ConvertTimestamp, which steps back at every seamless clip join.
-void CDVDDemuxFFmpeg::ConvertBlurayTimestamps(DemuxPacket* packet, const AVStream* stream)
+// ConvertTimestamp, which steps back at every seamless clip join. Returns the play item of the
+// clip, or -1.
+int CDVDDemuxFFmpeg::ConvertBlurayTimestamps(DemuxPacket* packet, const AVStream* stream)
 {
   const auto bluray = static_cast<CDVDInputStreamBluray*>(m_pInput.get());
 
@@ -1139,7 +1140,7 @@ void CDVDDemuxFFmpeg::ConvertBlurayTimestamps(DemuxPacket* packet, const AVStrea
 
   const auto clip = bluray->GetClipTime(readPos->second);
   if (!clip)
-    return;
+    return -1;
 
   // the preroll clamp of ConvertTimestamp, not on the transport stream path
   const auto toTitleTime = [&](int64_t ts)
@@ -1150,6 +1151,7 @@ void CDVDDemuxFFmpeg::ConvertBlurayTimestamps(DemuxPacket* packet, const AVStrea
 
   packet->pts = toTitleTime(m_pkt.pkt.pts);
   packet->dts = toTitleTime(m_pkt.pkt.dts);
+  return clip->playItem;
 }
 #endif
 
@@ -1162,6 +1164,7 @@ DemuxPacket* CDVDDemuxFFmpeg::ReadInternal(bool keep)
   // only a timed out read returns an empty packet without dropping input
   bool timedOut = false;
   int64_t dualLayerKey = AV_NOPTS_VALUE;
+  int playItem = -1;
   {
     std::unique_lock lock(m_critSection); // open lock scope
     if (m_pFormatContext)
@@ -1290,7 +1293,7 @@ DemuxPacket* CDVDDemuxFFmpeg::ReadInternal(bool keep)
           dualLayerKey = m_pkt.pkt.pts != AV_NOPTS_VALUE ? m_pkt.pkt.pts : m_pkt.pkt.dts;
 #ifdef HAVE_LIBBLURAY
           if (m_pInput->IsStreamType(DVDSTREAM_TYPE_BLURAY))
-            ConvertBlurayTimestamps(pPacket, stream);
+            playItem = ConvertBlurayTimestamps(pPacket, stream);
 #endif
           pPacket->duration = DVD_SEC_TO_TIME((double)m_pkt.pkt.duration * stream->time_base.num /
                                               stream->time_base.den);
@@ -1386,7 +1389,7 @@ DemuxPacket* CDVDDemuxFFmpeg::ReadInternal(bool keep)
     }
     if (stream && m_pSSIF)
     {
-      pPacket = m_pSSIF->AddPacket(pPacket);
+      pPacket = m_pSSIF->AddPacket(pPacket, playItem);
       if (!pPacket)
         stream = nullptr;
       else if (stream->type == StreamType::DATA && stream->codec == AV_CODEC_ID_H264_MVC)
@@ -2364,7 +2367,7 @@ CDemuxStream* CDVDDemuxFFmpeg::AddStream(int streamIdx)
             int mvcIndex;
             AVStream *mvcStream = nullptr;
 
-            if (pExt && pExt->HasExtention())
+            if (pExt && pExt->HasExtention() && pExt->GetExtentionDemux())
             {
               delete m_pSSIF;
               m_pSSIF = new CDemuxStreamSSIF();
