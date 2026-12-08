@@ -1387,7 +1387,9 @@ DemuxPacket* CDVDDemuxFFmpeg::ReadInternal(bool keep)
     if (stream && m_pSSIF)
     {
       pPacket = m_pSSIF->AddPacket(pPacket);
-      if (stream->type == StreamType::DATA && stream->codec == AV_CODEC_ID_H264_MVC && pPacket->iSize)
+      if (!pPacket)
+        stream = nullptr;
+      else if (stream->type == StreamType::DATA && stream->codec == AV_CODEC_ID_H264_MVC)
         stream = GetStream(pPacket->iStreamId);
     }
     if (!stream)
