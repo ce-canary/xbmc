@@ -27,7 +27,7 @@
 //#define DEBUG_VERBOSE
 #define MVC_QUEUE_SIZE 100
 
-DemuxPacket* CDemuxStreamSSIF::AddPacket(DemuxPacket* &srcPkt)
+DemuxPacket* CDemuxStreamSSIF::AddPacket(DemuxPacket* &srcPkt, int playItem)
 {
   if (srcPkt->iStreamId != m_h264StreamId &&
       srcPkt->iStreamId != m_mvcStreamId)
@@ -35,12 +35,10 @@ DemuxPacket* CDemuxStreamSSIF::AddPacket(DemuxPacket* &srcPkt)
 
   if (srcPkt->iStreamId == m_h264StreamId)
   {
-    if (m_bluRay && !m_bluRay->HasExtention())
-      return srcPkt;
 #if defined(DEBUG_VERBOSE)
     CLog::Log(LOGDEBUG, ">>> MVC add h264 packet: pts: {:.3f} dts: {:.3f}", srcPkt->pts*1e-6, srcPkt->dts*1e-6);
 #endif
-    m_H264queue.push(srcPkt);
+    m_H264queue.emplace(srcPkt, playItem);
   }
   else if (srcPkt->iStreamId == m_mvcStreamId)
   {
@@ -54,9 +52,15 @@ void CDemuxStreamSSIF::Flush()
 {
   while (!m_H264queue.empty())
   {
-    CDVDDemuxUtils::FreeDemuxPacket(m_H264queue.front());
+    CDVDDemuxUtils::FreeDemuxPacket(m_H264queue.front().first);
     m_H264queue.pop();
   }
+  FlushMVCQueue();
+  m_mvcAnchored = false;
+}
+
+void CDemuxStreamSSIF::FlushMVCQueue()
+{
   while (!m_MVCqueue.empty())
   {
     CDVDDemuxUtils::FreeDemuxPacket(m_MVCqueue.front());
@@ -89,13 +93,37 @@ DemuxPacket* CDemuxStreamSSIF::MergePacket(DemuxPacket* &srcPkt, DemuxPacket* &a
 DemuxPacket* CDemuxStreamSSIF::GetMVCPacket()
 {
   // if input is a bluray fill mvc queue before processing
-  if (m_bluRay && m_MVCqueue.empty() && !m_H264queue.empty())
-    FillMVCQueue(m_H264queue.front()->dts);
+  if (m_bluRay && !m_H264queue.empty())
+  {
+    const auto [h264pkt, playItem] = m_H264queue.front();
+    const double ts = (h264pkt->dts != DVD_NOPTS_VALUE ? h264pkt->dts : h264pkt->pts);
+    // the dependent view of the packet's own play item, at its own time
+    if (m_bluRay->HasExtention() && ts != DVD_NOPTS_VALUE && playItem >= 0 &&
+        (!m_mvcAnchored || playItem != m_bluRay->GetExtentionItem()))
+    {
+      FlushMVCQueue();
+      m_mvcAnchored = m_bluRay->SeekExtention(playItem, h264pkt->pts, h264pkt->dts);
+    }
+
+    if (!m_bluRay->HasExtention())
+    {
+      m_H264queue.pop();
+      return h264pkt;
+    }
+
+    if (m_MVCqueue.empty() && !FillMVCQueue(h264pkt->dts))
+    {
+      // the dependent view of its play item is used up
+      CDVDDemuxUtils::FreeDemuxPacket(h264pkt);
+      m_H264queue.pop();
+      return nullptr;
+    }
+  }
 
   // Here, we recreate a h264 MVC packet from the base one + buffered MVC NALU's
   while (!m_H264queue.empty() && !m_MVCqueue.empty())
   {
-    DemuxPacket* h264pkt = m_H264queue.front();
+    DemuxPacket* h264pkt = m_H264queue.front().first;
     double tsH264 = (h264pkt->dts != DVD_NOPTS_VALUE ? h264pkt->dts : h264pkt->pts);
     DemuxPacket* mvcpkt = m_MVCqueue.front();
     double tsMVC = (mvcpkt->dts != DVD_NOPTS_VALUE ? mvcpkt->dts : mvcpkt->pts);
@@ -107,7 +135,7 @@ DemuxPacket* CDemuxStreamSSIF::GetMVCPacket()
 
       while (!m_H264queue.empty())
       {
-        DemuxPacket* pkt = m_H264queue.front();
+        DemuxPacket* pkt = m_H264queue.front().first;
         double ts = (pkt->dts != DVD_NOPTS_VALUE ? pkt->dts : pkt->pts);
         if (ts == DVD_NOPTS_VALUE)
         {
@@ -198,6 +226,9 @@ bool CDemuxStreamSSIF::FillMVCQueue(double dtsBase)
     return false;
 
   CDVDDemux* demux = m_bluRay->GetExtentionDemux();
+  if (!demux)
+    return false;
+
   DemuxPacket* mvc;
   while ((m_MVCqueue.size() < MVC_QUEUE_SIZE) && (mvc = demux->Read()))
   {
@@ -215,8 +246,6 @@ bool CDemuxStreamSSIF::FillMVCQueue(double dtsBase)
     }
     AddMVCExtPacket(mvc);
   };
-  if (m_MVCqueue.size() != MVC_QUEUE_SIZE)
-    m_bluRay->OpenNextStream();
 
-  return true;
+  return !m_MVCqueue.empty();
 }

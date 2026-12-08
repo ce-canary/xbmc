@@ -60,7 +60,6 @@ extern "C"
 }
 
 #define LIBBLURAY_BYTESEEK 0
-#define EMPTY_QUEUE(x) { while(!x.empty()) x.pop(); }
 
 using namespace KODI;
 using namespace std::chrono_literals;
@@ -502,8 +501,6 @@ bool CDVDInputStreamBluray::Open()
   m_playlistLeft = false;
   m_itemSeeked = false;
 
-  OpenNextStream();
-
   return true;
 }
 
@@ -553,8 +550,6 @@ void CDVDInputStreamBluray::ReleaseTitle()
 {
   const int totalTime = GetTotalTime();
   FreeTitleInfo();
-  EMPTY_QUEUE(m_clipQueue);
-  m_nMVCClip = nullptr;
   m_endedTitleTime = totalTime;
 }
 
@@ -583,7 +578,7 @@ void CDVDInputStreamBluray::UpdateClipInfo(unsigned int playItem)
 
 void CDVDInputStreamBluray::ProcessEvent() {
 
-  int pid = -1, ret;
+  int pid = -1;
   const bool titleEndWait = m_titleEndWait;
   switch (m_event.event) {
 
@@ -768,10 +763,6 @@ void CDVDInputStreamBluray::ProcessEvent() {
     else
       m_clip = nullptr;
     OpenClipSpan();
-    uint64_t clip_start, clip_in, bytepos;
-    ret = bd_get_clip_infos(m_bd, m_event.param, &clip_start, &clip_in, &bytepos, nullptr);
-    if (ret)
-      m_clipStartTime = clip_start / 90;
     break;
 
   case BD_EVENT_CHAPTER:
@@ -882,18 +873,6 @@ void CDVDInputStreamBluray::ProcessEvent() {
 
   /* event has been consumed */
   m_event.event = BD_EVENT_NONE;
-
-  if ( m_bMVCPlayback && m_clip
-    && m_titleInfo
-    && m_clip < m_titleInfo->clips + m_titleInfo->clip_count
-    && m_nMVCClip != m_clip
-    && (m_clipQueue.empty()
-      || m_clip != m_titleInfo->clips + m_clipQueue.front()))
-  {
-    m_clipQueue.push(m_clip - m_titleInfo->clips);
-    if (m_pMVCDemux == NULL)
-      OpenNextStream();
-  }
 
   SelectPendingStreams();
 }
@@ -1551,7 +1530,6 @@ bool CDVDInputStreamBluray::PosTime(int ms)
   ResetTitleEnd();
 
   DropClipStartOnSeek(joinHeld);
-  EMPTY_QUEUE(m_clipQueue);
   // a held still belongs to the position the seek left
   if (m_event.event != BD_EVENT_NONE && m_event.event != BD_EVENT_STILL_TIME)
     ProcessEvent();
@@ -1565,12 +1543,6 @@ bool CDVDInputStreamBluray::PosTime(int ms)
   // the player's own seek repositions an external subtitle
   m_itemSeeked = false;
   OpenClipSpan();
-
-  if (m_bMVCPlayback)
-  {
-    OpenNextStream();
-    SeekMVCDemux(ms - m_clipStartTime);
-  }
   return true;
 }
 
@@ -1614,7 +1586,6 @@ bool CDVDInputStreamBluray::SeekChapter(int ch)
   ResetTitleEnd();
 
   DropClipStartOnSeek(joinHeld);
-  EMPTY_QUEUE(m_clipQueue);
   // a held still belongs to the position the seek left
   if (m_event.event != BD_EVENT_NONE && m_event.event != BD_EVENT_STILL_TIME)
     ProcessEvent();
@@ -1628,12 +1599,6 @@ bool CDVDInputStreamBluray::SeekChapter(int ch)
   // the player's own seek repositions an external subtitle
   m_itemSeeked = false;
   OpenClipSpan();
-
-  if (m_bMVCPlayback)
-  {
-    OpenNextStream();
-    SeekMVCDemux((GetChapterPos(ch) - std::chrono::milliseconds(m_clipStartTime)).count());
-  }
   return true;
 }
 
@@ -1924,7 +1889,8 @@ void CDVDInputStreamBluray::OpenClipSpan()
 {
   ClipSpan span{m_readPos};
   if (m_clip)
-    span.time = ClipTime{m_clip->in_time, m_clip->start_time};
+    span.time = ClipTime{m_clip->in_time, m_clip->start_time,
+                         static_cast<int>(m_clip - m_titleInfo->clips)};
   m_clipSpans.push_back(span);
 }
 
@@ -2573,7 +2539,6 @@ bool CDVDInputStreamBluray::ProcessItem(int playitem)
   FreeTitleInfo();
   m_bMVCPlayback = false;
   m_hasMVCExtension = false;
-  EMPTY_QUEUE(m_clipQueue);
 
   m_titleInfo = bd_get_playlist_info(m_bd, playitem, m_angle);
 
@@ -2623,50 +2588,68 @@ int CDVDInputStreamBluray::Get3dSubtitlePlane(uint16_t pid)
   return -1;
 }
 
-bool CDVDInputStreamBluray::OpenNextStream()
+// the demuxer of the base view takes the stream of the dependent view before its first packet
+CDVDDemux* CDVDInputStreamBluray::GetExtentionDemux()
 {
-  if (m_clipQueue.empty())
+  if (!m_pMVCDemux && m_bMVCPlayback && m_clip)
+    OpenMVCDemux(static_cast<int>(m_clip - m_titleInfo->clips));
+  return m_pMVCDemux;
+}
+
+bool CDVDInputStreamBluray::SeekExtention(int playItem, double pts, double dts)
+{
+  if (!m_bMVCPlayback || !m_titleInfo || playItem < 0 ||
+      playItem >= static_cast<int>(m_titleInfo->clip_count))
     return false;
 
-  int clip = m_clipQueue.front();
-  m_clipQueue.pop();
+  // the dependent view opens at the clip start and keeps the start time the base view's demuxer set
+  const auto reopen = [this, playItem]()
+  {
+    const CDemuxMVC* pMVCDemux = static_cast<CDemuxMVC*>(m_pMVCDemux);
+    const int64_t startTime = pMVCDemux ? pMVCDemux->GetStartTime() : 0;
+    const bool clampPreroll = pMVCDemux && pMVCDemux->GetClampPreroll();
 
-  CDemuxMVC *pMVCDemux = dynamic_cast<CDemuxMVC*>(m_pMVCDemux);
-  if (!pMVCDemux) {
-    // either it's not a CDemuxMVC or it's 2D playback
     CloseMVCDemux();
-    return OpenMVCDemux(clip);
-  }
+    if (!OpenMVCDemux(playItem))
+      return false;
+    static_cast<CDemuxMVC*>(m_pMVCDemux)
+        ->SetStartTime(startTime, GetSupportedMenuType(), clampPreroll);
+    return true;
+  };
 
-  // save start time for the next clip
-  int64_t start_time = pMVCDemux->GetStartTime();
-  const bool clampPreroll = pMVCDemux->GetClampPreroll();
+  const bool open = playItem != m_mvcItem;
+  if (open && !reopen())
+    return false;
 
-  CloseMVCDemux();
+  CLog::Log(LOGDEBUG, LOGVIDEO, "CDVDInputStreamBluray::SeekExtention - {} play item {} at {:.3f}",
+            open ? "open" : "seek", playItem, (pts != DVD_NOPTS_VALUE ? pts : dts) / DVD_TIME_BASE);
+  if (static_cast<CDemuxMVC*>(m_pMVCDemux)->SeekPacket(pts, dts))
+    return true;
 
-  bool res = OpenMVCDemux(clip);
-  if (res) {
-    CDemuxMVC *nextDemux = dynamic_cast<CDemuxMVC*>(m_pMVCDemux);
-    if (nextDemux) {
-      // set start time for next clip
-      CDVDInputStream::IMenus *menu = dynamic_cast<CDVDInputStream::IMenus*>(this);
-      nextDemux->SetStartTime(start_time, menu->GetSupportedMenuType(), clampPreroll);
-    }
-  }
-
-  return res;
+  // from the clip start the base view's pairing drops the packets before the base view packet
+  CLog::Log(LOGWARNING,
+            "CDVDInputStreamBluray::SeekExtention - seek failed, reopening play item {}", playItem);
+  return reopen();
 }
 
 bool CDVDInputStreamBluray::OpenMVCDemux(int playItem)
 {
   MPLS_PL *pl = bd_get_title_mpls(m_bd);
   if (!pl || !m_titleInfo)
+  {
+    m_bMVCPlayback = false;
     return false;
+  }
+
+  // a BD-J playlist change frees the title mpls, so its fields are copied before any file IO
+  const MPLS_CLIP* subClip = pl->ext_sub_path[m_nMVCSubPathIndex].sub_play_item[playItem].clip;
+  const std::string clipId = subClip->clip_id;
+  const uint8_t stcId = subClip->stc_id;
 
   std::string strFileName;
   strFileName.append(m_root);
   strFileName.append("/BDMV/STREAM/");
-  strFileName.append(pl->ext_sub_path[m_nMVCSubPathIndex].sub_play_item[playItem].clip->clip_id);
+  strFileName.append(clipId);
   strFileName.append(".m2ts");
 
   CLog::Log(LOGDEBUG, "CDVDInputStreamBluray::OpenMVCDemuxer(): Opening MVC extension stream at {}", strFileName);
@@ -2695,9 +2678,54 @@ bool CDVDInputStreamBluray::OpenMVCDemux(int playItem)
     return false;
   }
 
-  m_nMVCClip = m_titleInfo->clips + playItem;
+  // the dependent view's EP map is in the CPI SS extension of its clip information; as
+  // clpi_lookup_spn of libbluray, it is searched from the STC sequence of the sub play item
+  std::vector<CDemuxMVC::EntryPoint> entryPoints;
+  const std::string clpiFile = clipId + ".clpi";
+  const CLPI_CL* cl = bd_get_clpi_file(m_bd, clpiFile.c_str());
+  std::span<const CLPI_EP_MAP_ENTRY> maps;
+  if (cl && cl->cpi_ss.entry)
+    maps = {cl->cpi_ss.entry, cl->cpi_ss.num_stream_pid};
+  const auto map = std::ranges::find(maps, pMVCDemux->GetAVStream()->id, &CLPI_EP_MAP_ENTRY::pid);
+  // a truncated CPI SS extension keeps its counts without the entries
+  if (map != maps.end() && map->coarse && map->fine)
+  {
+    uint32_t stcSpn = 0;
+    for (int i = 0; i < cl->sequence.num_atc_seq; ++i)
+    {
+      const CLPI_ATC_SEQ& atc = cl->sequence.atc_seq[i];
+      if (stcId < atc.offset_stc_id + atc.num_stc_seq)
+      {
+        if (stcId >= atc.offset_stc_id)
+          stcSpn = atc.stc_seq[stcId - atc.offset_stc_id].spn_stc_start;
+        break;
+      }
+    }
+
+    for (int i = 0; i < map->num_ep_coarse; ++i)
+    {
+      const CLPI_EP_COARSE& coarse = map->coarse[i];
+      const int end =
+          i + 1 < map->num_ep_coarse ? map->coarse[i + 1].ref_ep_fine_id : map->num_ep_fine;
+      for (int j = std::max(coarse.ref_ep_fine_id, 0); j < std::min(end, map->num_ep_fine); ++j)
+      {
+        const uint32_t pts45 = (static_cast<uint32_t>(coarse.pts_ep & ~0x01) << 18) +
+                               (static_cast<uint32_t>(map->fine[j].pts_ep) << 8);
+        const uint32_t spn = (coarse.spn_ep & ~0x1FFFF) + map->fine[j].spn_ep;
+        if (spn >= stcSpn && spn < cl->clip.num_source_packets)
+          entryPoints.push_back({uint64_t{pts45} * 2, spn * SOURCE_PACKET_SIZE});
+      }
+    }
+  }
+  bd_free_clpi(const_cast<CLPI_CL*>(cl));
+  CLog::Log(LOGDEBUG, LOGVIDEO, "CDVDInputStreamBluray::OpenMVCDemux - {} entry points in {}",
+            entryPoints.size(), clpiFile);
+
+  m_mvcItem = playItem;
   // the dependent view shares the in and out time of its play item
-  pMVCDemux->SetClipTime(m_nMVCClip->in_time, m_nMVCClip->out_time, m_nMVCClip->start_time);
+  const BLURAY_CLIP_INFO& clip = m_titleInfo->clips[playItem];
+  pMVCDemux->SetClipTime(clip.in_time, clip.out_time, clip.start_time);
+  pMVCDemux->SetEntryPoints(std::move(entryPoints));
   return true;
 }
 
@@ -2711,14 +2739,8 @@ bool CDVDInputStreamBluray::CloseMVCDemux()
 
   delete m_pMVCInput;
   m_pMVCInput = nullptr;
-  m_nMVCClip = nullptr;
+  m_mvcItem = -1;
   return true;
-}
-
-void CDVDInputStreamBluray::SeekMVCDemux(int64_t time)
-{
-  if (m_bMVCPlayback && m_pMVCDemux)
-    m_pMVCDemux->SeekTime(time, time < GetTime());
 }
 
 void CDVDInputStreamBluray::SetupPlayerSettings()

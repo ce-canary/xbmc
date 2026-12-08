@@ -177,7 +177,11 @@ public:
     virtual bool AreEyesFlipped() = 0;
     virtual CDVDDemux* GetExtentionDemux() = 0;
     virtual void DisableExtention() = 0;
-    virtual bool OpenNextStream() = 0;
+    //! the play item the dependent view is open on, or -1
+    virtual int GetExtentionItem() = 0;
+    //! moves the dependent view to the base view packet at `pts` and `dts` (title time,
+    //! DVD_TIME_BASE) of play item `playItem`
+    virtual bool SeekExtention(int playItem, double pts, double dts) = 0;
   };
 
   enum ENextStream
