@@ -183,12 +183,13 @@ public:
   {
     uint64_t inTime{0};
     uint64_t startTime{0};
+    int playItem{-1};
   };
 
   uint64_t GetReadPos() const { return m_readPos; }
 
   /*!
-   * \brief Get the in time and start time (90 kHz) of the clip a byte was read from.
+   * \brief Get the in time, start time (90 kHz) and play item of the clip a byte was read from.
    * \param readPos The position of the byte in the bytes Read returned since Open
    * \return The clip time, or nothing without a clip
    */
@@ -261,11 +262,12 @@ public:
   BLURAY_TITLE_INFO* GetTitleFile(const std::string& name);
 
   void ProcessEvent();
-  CDVDDemux* GetExtentionDemux() override { return m_pMVCDemux; };
+  CDVDDemux* GetExtentionDemux() override;
   bool HasExtention() override { return m_bMVCPlayback; }
   bool AreEyesFlipped() override { return m_bFlipEyes; }
   void DisableExtention() override;
-  bool OpenNextStream() override;
+  int GetExtentionItem() override { return m_mvcItem; }
+  bool SeekExtention(int playItem, double pts, double dts) override;
 
   void SaveCurrentState(const CStreamDetails& details) override;
   UpdateState UpdateItemFromSavedStates(CFileItem& item, double time, bool& closed) override;
@@ -287,7 +289,6 @@ protected:
 
   bool OpenMVCDemux(int playItem);
   bool CloseMVCDemux();
-  void SeekMVCDemux(int64_t time);
 
   IVideoPlayer* m_player = nullptr;
   BLURAY* m_bd = nullptr;
@@ -314,11 +315,9 @@ protected:
   CDVDInputStream    *m_pMVCInput = nullptr;
   bool                m_bMVCPlayback = false;
   int                 m_nMVCSubPathIndex = 0;
-  BLURAY_CLIP_INFO*   m_nMVCClip = nullptr;
+  int                 m_mvcItem{-1};
   bool                m_bFlipEyes = false;
   bool                m_bMVCDisabled = false;
-  uint64_t            m_clipStartTime = 0;
-  std::queue<int>     m_clipQueue;
 
   typedef std::shared_ptr<CDVDOverlayImage> SOverlay;
   typedef std::list<SOverlay> SOverlays;

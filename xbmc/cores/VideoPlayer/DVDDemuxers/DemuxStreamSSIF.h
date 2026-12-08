@@ -37,8 +37,9 @@ public:
   CDemuxStreamSSIF() {};
   ~CDemuxStreamSSIF() { Flush(); }
 
-  //! the next packet to deliver, or nullptr while no complete pair is ready
-  DemuxPacket* AddPacket(DemuxPacket* &scrPkt);
+  //! the next packet to deliver, or nullptr while no complete pair is ready;
+  //! `playItem` is the Blu-ray play item the packet was read in, or -1
+  DemuxPacket* AddPacket(DemuxPacket* &scrPkt, int playItem);
   void Flush();
   void SetH264StreamId(int id) { m_h264StreamId = id; };
   void SetMVCStreamId(int id) { m_mvcStreamId = id; };
@@ -52,12 +53,16 @@ private:
   DemuxPacket* GetMVCPacket();
   DemuxPacket* MergePacket(DemuxPacket* &srcPkt, DemuxPacket* &appendPkt);
   bool FillMVCQueue(double dtsBase);
+  void FlushMVCQueue();
 
   std::shared_ptr<CDVDInputStream::IExtentionStream> m_bluRay = nullptr;
-  std::queue<DemuxPacket*> m_H264queue;
+  // base view packets with the play item they were read in
+  std::queue<std::pair<DemuxPacket*, int>> m_H264queue;
   // deque so we can peek the second element (m_MVCqueue[1]) when reassembling a split
   // dependent access unit, and splice a reassembled packet back onto the front.
   std::deque<DemuxPacket*> m_MVCqueue;
   int m_h264StreamId = -1;
   int m_mvcStreamId = -1;
+  // the dependent view was moved to a base view packet since the last flush
+  bool m_mvcAnchored{false};
 };

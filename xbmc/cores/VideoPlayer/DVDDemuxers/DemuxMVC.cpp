@@ -24,11 +24,12 @@
 #include "cores/FFmpeg.h"
 #include "utils/log.h"
 
+#include <algorithm>
+#include <iterator>
+
 extern "C" {
 #include "libavutil/opt.h"
 };
-
-#define MVC_SEEK_TIME_WINDOW 75000 // experimental value depends on seeking accurate
 
 static int mvc_file_read(void *h, uint8_t* buf, int size)
 {
@@ -226,22 +227,51 @@ bool CDemuxMVC::SeekTime(double time, bool backwards, double* startpts)
   if (!m_pInput)
     return false;
 
-  AVRational time_base = m_pFormatContext->streams[m_nStreamIndex]->time_base;
-  int64_t seek_pts = av_rescale(DVD_MSEC_TO_TIME(time), time_base.den, (int64_t)time_base.num * AV_TIME_BASE);
-  int64_t starttime = 0;
+  return av_seek_frame(m_pFormatContext, m_nStreamIndex, RawTime(DVD_MSEC_TO_TIME(time)),
+                       backwards ? AVSEEK_FLAG_BACKWARD : 0) >= 0;
+}
 
-  if (m_pFormatContext->start_time != (int64_t)AV_NOPTS_VALUE)
-    starttime = av_rescale(m_pFormatContext->start_time, time_base.den, (int64_t)time_base.num * AV_TIME_BASE);
-  if (starttime != 0)
-    seek_pts += starttime;
-  if (seek_pts < MVC_SEEK_TIME_WINDOW)
-    seek_pts = 0;
-  else
-    seek_pts -= MVC_SEEK_TIME_WINDOW;
+bool CDemuxMVC::SeekPacket(double pts, double dts)
+{
+  if (!m_pInput)
+    return false;
 
-  av_seek_frame(m_pFormatContext, m_nStreamIndex, seek_pts, backwards ? AVSEEK_FLAG_BACKWARD : 0);
+  // a timestamp search lands on decode times, the entry points carry presentation times
+  if (m_entryPoints.empty())
+    return SeekTime((dts != DVD_NOPTS_VALUE ? dts : pts) * 1000 / DVD_TIME_BASE, true);
 
-  return true;
+  const uint64_t target = av_rescale_q(RawTime(pts != DVD_NOPTS_VALUE ? pts : dts),
+                                       m_pFormatContext->streams[m_nStreamIndex]->time_base,
+                                       CDVDDemuxUtils::BLURAY_CLIP_TIME_BASE);
+  const auto next = std::find_if(m_entryPoints.begin(), m_entryPoints.end(),
+                                 [target](const EntryPoint& entry) { return entry.pts > target; });
+  const int64_t pos =
+      next == m_entryPoints.begin() ? 0 : static_cast<int64_t>(std::prev(next)->pos);
+
+  // the byte seek ignores a failed reposition of the input
+  return av_seek_frame(m_pFormatContext, m_nStreamIndex, pos, AVSEEK_FLAG_BYTE) >= 0 &&
+         avio_tell(m_pFormatContext->pb) == pos;
+}
+
+// the inverse of the title time Read stamps: the earliest raw time it puts at `time`
+int64_t CDemuxMVC::RawTime(double time) const
+{
+  const AVStream* stream = m_pFormatContext->streams[m_nStreamIndex];
+  if (m_clampPreroll && time <= 0)
+    time = -DVD_SEC_TO_TIME(CDVDDemuxUtils::BLURAY_PREROLL);
+  int64_t raw =
+      av_rescale(time, stream->time_base.den, (int64_t)stream->time_base.num * AV_TIME_BASE);
+
+  const int64_t in = av_rescale_q(static_cast<int64_t>(m_clipInTime),
+                                  CDVDDemuxUtils::BLURAY_CLIP_TIME_BASE, stream->time_base);
+  const int64_t start = av_rescale_q(static_cast<int64_t>(m_clipStartTime),
+                                     CDVDDemuxUtils::BLURAY_CLIP_TIME_BASE, stream->time_base);
+  const int64_t wrap = INT64_C(1) << stream->pts_wrap_bits;
+  // a target below raw 0 seeks to the file start, not across the wrap
+  raw = in + raw - start;
+  if (raw < 0)
+    raw = 0;
+  return raw & (wrap - 1);
 }
 
 std::string CDemuxMVC::GetFileName()
