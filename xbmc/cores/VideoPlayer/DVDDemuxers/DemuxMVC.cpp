@@ -94,6 +94,8 @@ bool CDemuxMVC::Open(CDVDInputStream* pInput)
 
   av_opt_set_int(m_pFormatContext, "analyzeduration", 500000, 0);
   av_opt_set_int(m_pFormatContext, "correct_ts_overflow", 0, 0);
+  // nothing reads the duration, and its estimate reads the end of the file
+  av_opt_set_int(m_pFormatContext, "skip_estimate_duration_from_pts", 1, 0);
 
   // Find the streams
   ret = avformat_find_stream_info(m_pFormatContext, nullptr);
