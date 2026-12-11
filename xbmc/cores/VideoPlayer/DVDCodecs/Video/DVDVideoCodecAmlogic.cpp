@@ -20,9 +20,11 @@
 #include "utils/HDRCapabilities.h"
 #include "utils/log.h"
 #include "settings/AdvancedSettings.h"
+#include "settings/DisplaySettings.h"
 #include "settings/Settings.h"
 #include "settings/SettingsComponent.h"
 #include "threads/Thread.h"
+#include "windowing/GraphicContext.h"
 #include "windowing/WinSystem.h"
 #include "windowing/amlogic/WinSystemAmlogic.h"
 
@@ -249,6 +251,27 @@ bool CDVDVideoCodecAmlogic::Open(CDVDStreamInfo &hints, CDVDCodecOptions &option
       }
       else
         m_pFormatName = "am-h264";
+
+      // the 3d path of the second video layer is set up for uncompressed frames only, and the
+      // stereo mode of a file can still be chosen during playback
+      if (const int eyeHeight{
+              std::max(aml_full_stereo_eye_height("left_right", m_hints.width, m_hints.height),
+                       aml_full_stereo_eye_height("top_bottom", m_hints.width, m_hints.height))};
+          eyeHeight > 0)
+      {
+        const CDisplaySettings& displaySettings{CDisplaySettings::GetInstance()};
+
+        for (size_t i = RES_DESKTOP; i < displaySettings.ResolutionInfoSize(); ++i)
+        {
+          const RESOLUTION_INFO& info{
+              displaySettings.GetResolutionInfo(static_cast<RESOLUTION>(i))};
+          if ((info.dwFlags & D3DPRESENTFLAG_MODE3DFP) && info.iScreenHeight == eyeHeight)
+          {
+            m_doubleWriteMode = 0x10;
+            break;
+          }
+        }
+      }
 
       // if we have SD PAL content assume it is widescreen
       // correct aspect ratio will be detected later anyway
