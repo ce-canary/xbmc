@@ -2754,6 +2754,7 @@ bool CAMLCodec::OpenDecoder(CDVDStreamInfo &hints, bool doviIsFEL, const AMLVide
     case VFORMAT_H264:
       am_private->gcodec.format = VIDEO_DEC_FORMAT_H264;
       am_private->gcodec.param  = (void*)EXTERNAL_PTS;
+      doubleWriteKey = "mh264_double_write_mode";
       // h264 in an avi file
       if (m_hints.ptsinvalid)
         am_private->gcodec.param = (void*)(EXTERNAL_PTS | SYNC_OUTSIDE);
