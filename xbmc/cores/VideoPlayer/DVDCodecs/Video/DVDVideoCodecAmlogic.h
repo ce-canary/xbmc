@@ -131,7 +131,7 @@ protected:
   std::vector<uint8_t> m_frameNumBuffer;
   std::unique_ptr<CHevcMultiviewRewriter> m_mvRewriter;
   std::vector<uint8_t> m_mvBuffer;
-  int m_hevcMvPairDoubleWrite{0};
+  int m_doubleWriteMode{0};
   FFmpegExtraData m_hevcBaseExtraData;
   bool m_mvRewriterFailed{false};
   bool m_mvStartRejected{false};
