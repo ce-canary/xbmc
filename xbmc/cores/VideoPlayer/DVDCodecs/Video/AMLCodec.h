@@ -92,9 +92,10 @@ public:
   void          SetDrain(bool drain, bool inputEnd);
   bool          IsInputEnded() const { return m_inputEndSent; }
   void          SetDoviZeroLevel5(bool value);
-  void          SetHevcMvPair(int doubleWriteMode, int pocOffset)
+  void          SetDoubleWriteMode(int mode) { m_doubleWriteMode = mode; }
+  void          SetHevcMvPair(bool pair, int pocOffset)
   {
-    m_hevcMvPairDoubleWrite = doubleWriteMode;
+    m_hevcMvPair = pair;
     m_hevcMvPairPocOffset = pocOffset;
     m_hevcMvPairBaseLeft = true;
   }
@@ -253,7 +254,8 @@ private:
   bool             m_vadj1_enabled = false;
   RESOLUTION       m_video_res = RES_INVALID;
   bool             m_fullStereoFramePacking = false;
-  int              m_hevcMvPairDoubleWrite{0};
+  int              m_doubleWriteMode{0};
+  bool             m_hevcMvPair{false};
   int              m_hevcMvPairPocOffset{0};
   bool             m_hevcMvPairBaseBottom{false};
   std::atomic<bool> m_hevcMvPairBaseLeft{true};
