@@ -2382,7 +2382,7 @@ bool CAMLCodec::OpenDecoder(CDVDStreamInfo &hints, bool doviIsFEL, const AMLVide
     if (holdKept && holdOwner == m_holdGen)
     {
       const HeldFormat format = GetHeldFormat(hints, m_output, m_processInfo.GetIsHdr10Plus(),
-                                              m_hevcMvPairDoubleWrite != 0);
+                                              m_hevcMvPair);
       const bool pictureTake =
           heldPicture &&
           (pictureDvHold ? RunsDolbyVision(hints, m_output) && !format.interlaced && !format.stereo
@@ -2581,7 +2581,7 @@ bool CAMLCodec::OpenDecoder(CDVDStreamInfo &hints, bool doviIsFEL, const AMLVide
     am_private->video_format = VFORMAT_H264MVC;
   }
 
-  if (am_private->video_format != VFORMAT_H264MVC && !m_hevcMvPairDoubleWrite &&
+  if (am_private->video_format != VFORMAT_H264MVC && !m_hevcMvPair &&
       (m_hints.stereo_mode == "block_lr" || m_hints.stereo_mode == "block_rl"))
     m_hints.stereo_mode = "mono";
 
@@ -2738,6 +2738,7 @@ bool CAMLCodec::OpenDecoder(CDVDStreamInfo &hints, bool doviIsFEL, const AMLVide
   // DEC_CONTROL_FLAG_DISABLE_FAST_POC
   CSysfsPath("/sys/module/amvdec_h264/parameters/dec_control", 4);
 
+  const char* doubleWriteKey{nullptr};
   switch(am_private->video_format)
   {
     default:
@@ -2799,6 +2800,7 @@ bool CAMLCodec::OpenDecoder(CDVDStreamInfo &hints, bool doviIsFEL, const AMLVide
     case VFORMAT_HEVC:
       am_private->gcodec.format = VIDEO_DEC_FORMAT_HEVC;
       am_private->gcodec.param  = (void*)EXTERNAL_PTS;
+      doubleWriteKey = "hevc_double_write_mode";
       if (m_hints.ptsinvalid)
         am_private->gcodec.param = (void*)(EXTERNAL_PTS | SYNC_OUTSIDE);
       if (am_private->gcodec.dec_mode == STREAM_TYPE_STREAM)
@@ -2835,14 +2837,16 @@ bool CAMLCodec::OpenDecoder(CDVDStreamInfo &hints, bool doviIsFEL, const AMLVide
   m_dll->codec_init_para(&am_private->gcodec, &am_private->vcodec);
 
   std::string config_data = GetHDRStaticMetadata(dv_enable);
-  if (m_hevcMvPairDoubleWrite)
+  if (m_hevcMvPair)
   {
-    config_data += StringUtils::Format("{}hevc_mv_pair:{};hevc_double_write_mode:{}",
-                                       config_data.empty() ? "" : ";", m_hevcMvPairPocOffset,
-                                       m_hevcMvPairDoubleWrite);
+    config_data += StringUtils::Format("{}hevc_mv_pair:{}", config_data.empty() ? "" : ";",
+                                       m_hevcMvPairPocOffset);
     m_hevcMvPairSwap = m_hevcMvPairBaseLeft != m_processInfo.GetVideoSettings().m_StereoInvert;
     CSysfsPath(MVHEVC_SWAP_VIEWS, m_hevcMvPairSwap ? 1 : 0);
   }
+  if (m_doubleWriteMode && doubleWriteKey)
+    config_data += StringUtils::Format("{}{}:{}", config_data.empty() ? "" : ";", doubleWriteKey,
+                                       m_doubleWriteMode);
 
   if (!config_data.empty())
   {
@@ -3305,7 +3309,7 @@ CAMLCodec::Hold CAMLCodec::HoldOnClose(bool dvEnabled, int& dvPolicy)
 
   Hold hold = Hold::NONE;
   const HeldFormat format = GetHeldFormat(m_hints, m_output, m_processInfo.GetIsHdr10Plus(),
-                                          m_hevcMvPairDoubleWrite != 0);
+                                          m_hevcMvPair);
   const int dvMode =
       dvEnabled ? AmlDisplay->aml_get_drmProperty("dv_mode", DRM_MODE_OBJECT_CRTC) : -1;
   const bool dvOutputHold = m_outputModule == OutputModule::DV || dvMode == AMDV_OUTPUT_MODE_IPT ||
@@ -4411,7 +4415,7 @@ void CAMLCodec::SetVideoRect(const CRect &SrcRect, const CRect &DestRect)
     update = true;
   }
 
-  if (m_hevcMvPairDoubleWrite)
+  if (m_hevcMvPair)
   {
     const bool swap = m_hevcMvPairBaseLeft != m_processInfo.GetVideoSettings().m_StereoInvert;
     if (m_hevcMvPairSwap != swap)
@@ -4492,10 +4496,10 @@ void CAMLCodec::SetVideoRect(const CRect &SrcRect, const CRect &DestRect)
       dst_rect.x2 *= 2.0f;
     else if (videoStereoMode == "top_bottom" || videoStereoMode == "bottom_top")
       dst_rect.y2 *= 2.0f;
-    else if (m_hevcMvPairDoubleWrite)
+    else if (m_hevcMvPair)
       dst_rect.y1 -= dst_rect.Height() * MVHEVC_ABOVE_LOWER_EYE / MVHEVC_EYE_HEIGHT;
   }
-  else if (m_guiStereoMode == RenderStereoMode::OFF && m_hevcMvPairDoubleWrite)
+  else if (m_guiStereoMode == RenderStereoMode::OFF && m_hevcMvPair)
     dst_rect.y1 -= dst_rect.Height() * MVHEVC_ABOVE_LOWER_EYE / MVHEVC_EYE_HEIGHT;
   else if (m_guiStereoMode == RenderStereoMode::SPLIT_VERTICAL)
   {
@@ -4506,7 +4510,7 @@ void CAMLCodec::SetVideoRect(const CRect &SrcRect, const CRect &DestRect)
   {
     dst_rect.y1 = video_res_info.Overscan.top * display.Height() / gui.Height();
     dst_rect.y2 = video_res_info.Overscan.bottom * display.Height() / gui.Height();
-    if (m_hevcMvPairDoubleWrite)
+    if (m_hevcMvPair)
       dst_rect.y1 -= dst_rect.Height() * MVHEVC_ABOVE_LOWER_EYE / MVHEVC_EYE_HEIGHT;
   }
   else if (m_guiStereoMode == RenderStereoMode::HARDWAREBASED)
