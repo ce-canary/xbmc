@@ -145,7 +145,7 @@ double CEngineStats::BufferedTime() const
   const double buffered{m_pcmOutput
                             ? samples / m_sinkSampleRate
                             : samples * m_sinkFormat.m_streamInfo.GetDuration() / 1000};
-  return buffered + m_bufferedPauseMs / 1000.0 + m_encoderHeldTime;
+  return buffered + m_bufferedPauseMs / 1000.0 + m_encoderHeldTime + m_encoderDelay;
 }
 
 unsigned int CEngineStats::GetSinkReports()
@@ -348,6 +348,12 @@ double CEngineStats::GetEncoderHeldTime()
 {
   std::unique_lock lock(m_lock);
   return m_encoderHeldTime;
+}
+
+void CEngineStats::SetEncoderDelay(double delay)
+{
+  std::unique_lock lock(m_lock);
+  m_encoderDelay = delay;
 }
 
 void CEngineStats::SetSuspended(bool state)
@@ -1426,6 +1432,7 @@ void CActiveAE::Configure(AEAudioFormat *desiredFmt)
         requestedDefaultDevice || !IsSameDevice(m_openedDriver, m_openedDevice, dev);
     initSink = true;
     m_stats.Reset(m_sinkFormat.m_sampleRate, m_mode == MODE_PCM);
+    m_stats.SetEncoderDelay(0.0);
     m_sink.m_controlPort.SendOutMessage(CSinkControlProtocol::VOLUME, &m_volume, sizeof(float));
 
     if (m_sinkRequestFormat.m_dataFormat != AE_FMT_RAW)
@@ -1515,6 +1522,7 @@ void CActiveAE::Configure(AEAudioFormat *desiredFmt)
       else
         outputFormat = m_encoderFormat;
 
+      m_stats.SetEncoderDelay(m_encoder->GetDelay());
       outputFormat.m_channelLayout = m_encoderFormat.m_channelLayout;
       outputFormat.m_frames = m_encoderFormat.m_frames;
 
