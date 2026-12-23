@@ -210,6 +210,7 @@ public:
   float GetMaxDelay() const;
   float GetWaterLevel();
   double GetEncoderHeldTime();
+  void SetEncoderDelay(double delay);
   void SetSuspended(bool state);
   void SetCurrentSinkFormat(const AEAudioFormat& SinkFormat);
   void SetSinkCacheTotal(float time) { m_sinkCacheTotal = time; }
@@ -223,6 +224,7 @@ protected:
   int m_bufferedSamples;
   int m_bufferedPauseMs{0};
   double m_encoderHeldTime{0.0};
+  double m_encoderDelay{0.0};
   unsigned int m_sinkSampleRate;
   AEDelayStatus m_sinkDelay;
   std::atomic<unsigned int> m_sinkReports{0};
@@ -249,7 +251,7 @@ protected:
     bool m_syncPaused{false};
   };
   std::vector<StreamStats> m_streamStats;
-  // Output time in seconds of what the encoder holds and the sink did not take yet
+  // Output time in seconds from the encoder's input to the sink's
   double BufferedTime() const;
 };
 
