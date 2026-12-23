@@ -450,6 +450,12 @@ bool PAPlayer::QueueNextFileEx(const CFileItem &file, bool fadeIn)
 
   /* add the stream to the list */
   std::unique_lock lock(m_streamsLock);
+  if (m_isClosing)
+  {
+    si->m_decoder.Destroy();
+    delete si;
+    return false;
+  }
   m_streams.push_back(si);
   //update the current stream to start playing the next track at the correct frame.
   UpdateStreamInfoPlayNextAtFrame(m_currentStream, m_upcomingCrossfadeMS);
@@ -516,7 +522,7 @@ inline bool PAPlayer::PrepareStream(StreamInfo *si)
   }
 
   /* fill the stream's buffer */
-  while(si->m_stream->IsBuffering())
+  while (si->m_stream->IsBuffering() && !m_isClosing)
   {
     int status = si->m_decoder.GetStatus();
     if (status == STATUS_ENDED   ||
@@ -552,6 +558,7 @@ bool PAPlayer::CloseFile(bool reopen)
   StopThread(true);//true - wait for end of thread
 
   // wait for any pending jobs to complete
+  m_isClosing = true;
   {
     std::unique_lock lock(m_streamsLock);
     while (m_jobCounter > 0)
@@ -561,6 +568,7 @@ bool PAPlayer::CloseFile(bool reopen)
       lock.lock();
     }
   }
+  m_isClosing = false;
   CServiceBroker::GetDataCacheCore().Reset();
   return true;
 }
