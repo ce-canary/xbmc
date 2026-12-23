@@ -573,7 +573,8 @@ void CActiveAE::StateMachine(int signal, Protocol *port, Message *msg)
           stream = par->stream;
           stream->m_drain = true;
           stream->m_drainWait = par->parameter.int_par != 0;
-          stream->m_processingBuffers->SetDrain(true);
+          if (stream->m_processingBuffers)
+            stream->m_processingBuffers->SetDrain(true);
           msg->Reply(CActiveAEDataProtocol::ACC);
           stream->m_streamPort->SendInMessage(CActiveAEDataProtocol::STREAMDRAINED);
           return;
