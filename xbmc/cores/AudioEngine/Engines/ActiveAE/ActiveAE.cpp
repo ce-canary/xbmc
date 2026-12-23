@@ -90,6 +90,7 @@ void CEngineStats::Reset(unsigned int sampleRate, bool pcm)
   m_bufferedSamples = 0;
   m_bufferedPauseMs = 0;
   m_suspended = false;
+  m_encoderHeldTime = 0.0;
   m_pcmOutput = pcm;
 }
 
@@ -122,16 +123,29 @@ void CEngineStats::AddSamples(int samples, const std::list<CActiveAEStream*>& st
   }
 }
 
+void CEngineStats::AddEncoded(int blocks,
+                              double heldTime,
+                              const std::list<CActiveAEStream*>& streams)
+{
+  std::unique_lock lock(m_lock);
+  m_encoderHeldTime = heldTime;
+  AddSamples(blocks, streams);
+}
+
 void CEngineStats::GetDelay(AEDelayStatus& status)
 {
   std::unique_lock lock(m_lock);
   status = m_sinkDelay;
-  if (m_pcmOutput)
-    status.delay += static_cast<double>(m_bufferedSamples) / m_sinkSampleRate;
-  else
-    status.delay +=
-        static_cast<double>(m_bufferedSamples) * m_sinkFormat.m_streamInfo.GetDuration() / 1000 +
-        static_cast<double>(m_bufferedPauseMs) / 1000;
+  status.delay += BufferedTime();
+}
+
+double CEngineStats::BufferedTime() const
+{
+  const double samples{static_cast<double>(m_bufferedSamples)};
+  const double buffered{m_pcmOutput
+                            ? samples / m_sinkSampleRate
+                            : samples * m_sinkFormat.m_streamInfo.GetDuration() / 1000};
+  return buffered + m_bufferedPauseMs / 1000.0 + m_encoderHeldTime;
 }
 
 unsigned int CEngineStats::GetSinkReports()
@@ -189,12 +203,7 @@ void CEngineStats::UpdateStream(CActiveAEStream *stream)
       std::unique_lock lock(stream->m_statsLock);
       std::deque<CSampleBuffer*>::iterator itBuf;
       for(itBuf=stream->m_processingSamples.begin(); itBuf!=stream->m_processingSamples.end(); ++itBuf)
-      {
-        if (m_pcmOutput)
-          delay += (float)(*itBuf)->pkt->nb_samples / (*itBuf)->pkt->config.sample_rate;
-        else if ((*itBuf)->pkt->nb_samples > 0)
-          delay += static_cast<float>(m_sinkFormat.m_streamInfo.GetDuration() / 1000.0);
-      }
+        delay += stream->m_inputBuffers->GetPlayingTime(*itBuf);
       str.m_bufferedTime = static_cast<double>(delay);
       stream->m_bufferedTime = 0;
       break;
@@ -237,12 +246,7 @@ void CEngineStats::GetDelay(AEDelayStatus& status, CActiveAEStream *stream)
   std::unique_lock lock(m_lock);
   status = m_sinkDelay;
   status.delay += static_cast<double>(m_sinkLatency);
-  if (m_pcmOutput)
-    status.delay += static_cast<double>(m_bufferedSamples) / m_sinkSampleRate;
-  else
-    status.delay +=
-        static_cast<double>(m_bufferedSamples) * m_sinkFormat.m_streamInfo.GetDuration() / 1000 +
-        static_cast<double>(m_bufferedPauseMs) / 1000;
+  status.delay += BufferedTime();
 
   for (auto &str : m_streamStats)
   {
@@ -262,12 +266,7 @@ void CEngineStats::GetSyncInfo(CAESyncInfo& info, CActiveAEStream *stream)
   std::unique_lock lock(m_lock);
   AEDelayStatus status;
   status = m_sinkDelay;
-  if (m_pcmOutput)
-    status.delay += static_cast<double>(m_bufferedSamples) / m_sinkSampleRate;
-  else
-    status.delay +=
-        static_cast<double>(m_bufferedSamples) * m_sinkFormat.m_streamInfo.GetDuration() / 1000 +
-        static_cast<double>(m_bufferedPauseMs) / 1000;
+  status.delay += BufferedTime();
 
   status.delay += static_cast<double>(m_sinkLatency);
 
@@ -343,6 +342,12 @@ float CEngineStats::GetWaterLevel()
     return static_cast<float>(static_cast<double>(m_bufferedSamples) *
                                   m_sinkFormat.m_streamInfo.GetDuration() / 1000.0 +
                               static_cast<double>(m_bufferedPauseMs) / 1000.0);
+}
+
+double CEngineStats::GetEncoderHeldTime()
+{
+  std::unique_lock lock(m_lock);
+  return m_encoderHeldTime;
 }
 
 void CEngineStats::SetSuspended(bool state)
@@ -1624,7 +1629,7 @@ void CActiveAE::Configure(AEAudioFormat *desiredFmt)
         (*it)->m_processingBuffers->m_inputSamples = std::move(keptSamples);
         (*it)->m_processingBuffers->SetDrain((*it)->m_drain);
       }
-      if (m_mode == MODE_TRANSCODE || m_streams.size() > 1)
+      if (m_streams.size() > 1)
         (*it)->m_processingBuffers->FillBuffer();
 
       // amplification
@@ -2261,6 +2266,20 @@ bool CActiveAE::RunStages()
     stream->m_syncState = CAESyncInfo::AESyncState::SYNC_START;
     return true;
   };
+  auto drained = [](CActiveAEStream* stream)
+  { return stream->m_processingBuffers->IsDrained() && stream->m_processingSamples.empty(); };
+  // the encoder holds the end of the sound and no stream is left to complete its block
+  auto encoderHoldsTail = [this, &stopped, &drained]()
+  {
+    return m_stats.GetEncoderHeldTime() > 0 &&
+           std::ranges::none_of(m_streams,
+                                [&stopped, &drained](CActiveAEStream* stream)
+                                {
+                                  if (stopped(stream))
+                                    return false;
+                                  return stream->m_drain ? !drained(stream) : stream->m_started;
+                                });
+  };
 
   // serve input streams
   std::list<CActiveAEStream*>::iterator it;
@@ -2297,8 +2316,7 @@ bool CActiveAE::RunStages()
     }
     else
     {
-      if ((*it)->m_processingBuffers->IsDrained() &&
-          (*it)->m_processingSamples.empty())
+      if (drained(*it) && !encoderHoldsTail())
       {
         (*it)->m_drain = false;
         (*it)->m_drainWait = false;
@@ -2643,6 +2661,17 @@ bool CActiveAE::RunStages()
         }
       }
 
+      if (!out && encoderHoldsTail())
+      {
+        out = m_silenceBuffers->GetFreeBuffer();
+        if (out)
+        {
+          for (int i = 0; i < out->pkt->planes; i++)
+            memset(out->pkt->data[i], 0, out->pkt->linesize);
+          out->pkt->nb_samples = m_encoderFormat.m_frames - m_encoder->GetHeldSamples();
+        }
+      }
+
       // process output buffer, gui sounds, encode, viz
       if (out)
       {
@@ -2708,31 +2737,33 @@ bool CActiveAE::RunStages()
 
         if (m_mode == MODE_TRANSCODE && m_encoder)
         {
-          CSampleBuffer *buf = nullptr;
-          if (out->pkt->nb_samples)
-          {
-            buf = m_encoderBuffers->GetFreeBuffer();
-            buf->pkt->nb_samples = m_encoder->Encode(out->pkt->data[0], out->pkt->planes*out->pkt->linesize,
-                                                     buf->pkt->data[0], buf->pkt->planes*buf->pkt->linesize);
+          CSampleBuffer* buf = m_encoderBuffers->GetFreeBuffer();
+          buf->pkt->nb_samples =
+              m_encoder->Encode(out->pkt->data, out->pkt->nb_samples, buf->pkt->data[0],
+                                buf->pkt->planes * buf->pkt->linesize);
 
-            // set pts of last sample
-            buf->pkt_start_offset = buf->pkt->nb_samples;
-            buf->timestamp = out->timestamp;
-          }
+          // set pts of last sample
+          buf->pkt_start_offset = buf->pkt->nb_samples;
+          buf->timestamp = out->timestamp;
 
           out->Return();
           out = buf;
+          m_stats.AddEncoded(out->pkt->nb_samples > 0 ? 1 : 0,
+                             static_cast<double>(m_encoder->GetHeldSamples()) /
+                                 m_encoderFormat.m_sampleRate,
+                             m_streams);
+          if (out->pkt->nb_samples == 0)
+          {
+            out->Return();
+            out = nullptr;
+          }
         }
-        busy = true;
-      }
+        else
+          m_stats.AddSamples(out->pkt->nb_samples, m_streams);
 
-      // update stats
-      if(out)
-      {
-        int samples =
-            (m_mode == MODE_TRANSCODE) ? (out->pkt->nb_samples > 0 ? 1 : 0) : out->pkt->nb_samples;
-        m_stats.AddSamples(samples, m_streams);
-        m_sinkBuffers->m_inputSamples.push_back(out);
+        if (out)
+          m_sinkBuffers->m_inputSamples.push_back(out);
+        busy = true;
       }
     }
     // pass through
@@ -2840,13 +2871,6 @@ double CActiveAE::FillSyncPad(CActiveAEStream* stream, CSampleBuffer* buf, doubl
   int framesToDelay = buf->pkt->max_nb_samples;
   if (frames < framesToDelay)
     framesToDelay = static_cast<int>(std::lround(frames));
-  if (m_mode == MODE_TRANSCODE)
-  {
-    if (framesToDelay > static_cast<int>(m_encoderFormat.m_frames / 2))
-      framesToDelay = m_encoderFormat.m_frames;
-    else
-      framesToDelay = 0;
-  }
   buf->pkt->nb_samples = framesToDelay;
   for (int i = 0; i < buf->pkt->planes; i++)
     memset(buf->pkt->data[i], 0, buf->pkt->linesize);
@@ -2869,13 +2893,6 @@ double CActiveAE::SkipSyncSamples(CActiveAEStream* stream, CSampleBuffer* buf, d
   int framesToSkip = buf->pkt->nb_samples;
   if (frames < framesToSkip)
     framesToSkip = static_cast<int>(std::lround(frames));
-  if (m_mode == MODE_TRANSCODE)
-  {
-    if (framesToSkip > static_cast<int>(m_encoderFormat.m_frames / 2))
-      framesToSkip = buf->pkt->nb_samples;
-    else
-      framesToSkip = 0;
-  }
   const int bytesToSkip =
       framesToSkip * buf->pkt->bytes_per_sample * buf->pkt->config.channels / buf->pkt->planes;
   for (int i = 0; i < buf->pkt->planes; i++)

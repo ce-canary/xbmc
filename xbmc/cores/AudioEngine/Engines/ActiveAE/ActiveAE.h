@@ -191,6 +191,8 @@ public:
   void Reset(unsigned int sampleRate, bool pcm);
   void UpdateSinkDelay(const AEDelayStatus& status, int samples, int pauseMs = 0);
   void AddSamples(int samples, const std::list<CActiveAEStream*>& streams, int pauseMs = 0);
+  // adds the blocks an encoder put out and sets the time it holds for the next one
+  void AddEncoded(int blocks, double heldTime, const std::list<CActiveAEStream*>& streams);
   void GetDelay(AEDelayStatus& status);
   unsigned int GetSinkReports();
   void AddStream(unsigned int streamid);
@@ -207,6 +209,7 @@ public:
   float GetCacheTotal();
   float GetMaxDelay() const;
   float GetWaterLevel();
+  double GetEncoderHeldTime();
   void SetSuspended(bool state);
   void SetCurrentSinkFormat(const AEAudioFormat& SinkFormat);
   void SetSinkCacheTotal(float time) { m_sinkCacheTotal = time; }
@@ -219,6 +222,7 @@ protected:
   float m_sinkLatency;
   int m_bufferedSamples;
   int m_bufferedPauseMs{0};
+  double m_encoderHeldTime{0.0};
   unsigned int m_sinkSampleRate;
   AEDelayStatus m_sinkDelay;
   std::atomic<unsigned int> m_sinkReports{0};
@@ -245,6 +249,8 @@ protected:
     bool m_syncPaused{false};
   };
   std::vector<StreamStats> m_streamStats;
+  // Output time in seconds of what the encoder holds and the sink did not take yet
+  double BufferedTime() const;
 };
 
 class CActiveAE : public IAE, public IDispResource, private CThread
@@ -367,8 +373,7 @@ protected:
   void MuteSamples(CActiveAEStream* stream, CSampleBuffer* buf);
   // makes `buf` a pause of about `ms`, returns the ms it holds
   double FillSyncPad(CActiveAEStream* stream, CSampleBuffer* buf, double ms);
-  // takes about `ms` from the front of `buf`, whole frames in passthrough and transcode, returns
-  // the ms taken
+  // takes about `ms` from the front of `buf`, whole frames in passthrough, returns the ms taken
   double SkipSyncSamples(CActiveAEStream* stream, CSampleBuffer* buf, double ms);
 
   void ResampleSounds();
