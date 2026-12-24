@@ -446,6 +446,11 @@ bool aml_video_started()
   return (StringUtils::EqualsNoCase(videostarted.Get<std::string>().value_or("0x0"), "0x1"));
 }
 
+bool aml_mode_changes_output(const RESOLUTION_INFO& res)
+{
+  return static_cast<CWinSystemAmlogic*>(CServiceBroker::GetWinSystem())->ModeChangesOutput(res);
+}
+
 bool aml_display_reset_pending()
 {
   return static_cast<CWinSystemAmlogic*>(CServiceBroker::GetWinSystem())->IsDisplayResetPending();
