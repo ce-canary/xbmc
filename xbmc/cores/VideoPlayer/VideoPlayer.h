@@ -441,6 +441,7 @@ protected:
   bool IsBlurayTailInTitle() const;
   bool TakeBlurayItemAbandoned();
   bool IsBlurayJumpPending() const;
+  void SendAudioInputEnd();
   bool PollBlurayEvents();
   double GetBlurayPresentedTime();
   void ReportBlurayPresented();
@@ -717,6 +718,8 @@ protected:
   std::optional<std::chrono::steady_clock::time_point> m_syncWait;
   bool m_startHeldForLead{false};
   bool m_navTail{false};
+  // the audio player knows that its last packet was the end of the input
+  bool m_audioInputEndSent{false};
   //! title time of the last video picture read since the last seek or next stream
   double m_lastVideoTitleTime{DVD_NOPTS_VALUE};
   bool m_navStop{false};

@@ -2142,6 +2142,8 @@ void CVideoPlayer::Process()
           SetCaching(CACHESTATE_DONE);
           m_navTail = true;
         }
+        else
+          SendAudioInputEnd();
       }
       if (navWait)
       {
@@ -2223,6 +2225,8 @@ void CVideoPlayer::Process()
           m_VideoPlayerVideo->HasData() ||
           (m_CurrentVideo.id >= 0 && m_CurrentVideo.packets > 0 && !m_VideoPlayerVideo->IsEOS()))
       {
+        if (!m_VideoPlayerVideo->HasData())
+          SendAudioInputEnd();
         CThread::Sleep(100ms);
         continue;
       }
@@ -2423,6 +2427,7 @@ void CVideoPlayer::ProcessAudioData(CDemuxStream* pStream, DemuxPacket* pPacket)
     pPacket->iSize, pPacket->dts/DVD_TIME_BASE, pPacket->pts/DVD_TIME_BASE, pPacket->duration/1000.0, m_clock.GetClock() / DVD_TIME_BASE, drop, m_VideoPlayerAudio->GetLevel());
 
   m_VideoPlayerAudio->SendMessage(std::make_shared<CDVDMsgDemuxerPacket>(pPacket, drop));
+  m_audioInputEndSent = false;
 
   if (!drop)
     m_CurrentAudio.packets++;
@@ -2807,6 +2812,17 @@ void CVideoPlayer::ReportBlurayItemPlayedOut()
   if (const auto bluray = GetBlurayInputStream())
     bluray->ReportItemPlayedOut();
 #endif
+}
+
+// once for each run of audio input, when no audio is queued; the sink would run dry before the
+// audio stream closes
+void CVideoPlayer::SendAudioInputEnd()
+{
+  if (m_CurrentAudio.id < 0 || m_audioInputEndSent || m_VideoPlayerAudio->HasData())
+    return;
+
+  m_audioInputEndSent = true;
+  m_VideoPlayerAudio->SendMessage(std::make_shared<CDVDMsg>(CDVDMsg::GENERAL_EOF));
 }
 
 // true once the read is held
