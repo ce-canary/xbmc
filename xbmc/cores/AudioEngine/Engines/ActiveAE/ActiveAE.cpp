@@ -2921,9 +2921,9 @@ CSampleBuffer* CActiveAE::SyncStream(CActiveAEStream *stream)
     return ret;
   }
 
-  // output other than PCM follows a phase shift only through a start sync, which measures it once;
+  // passthrough once heard follows a phase shift only through a start sync, which measures it once;
   // a commit made while the stream is not in sync waits for it
-  if (m_mode != MODE_PCM && stream->m_syncState == CAESyncInfo::AESyncState::SYNC_INSYNC &&
+  if (m_mode == MODE_RAW && stream->m_syncState == CAESyncInfo::AESyncState::SYNC_INSYNC &&
       stream->m_pClock->TakeSyncShiftCommit())
   {
     stream->m_syncState = CAESyncInfo::AESyncState::SYNC_START;
@@ -2958,9 +2958,8 @@ CSampleBuffer* CActiveAE::SyncStream(CActiveAEStream *stream)
   {
     // the start sync measures against one published clock sync phase
     double phasePeriod{0.0};
-    double shift{0.0};
     double startError{0.0};
-    const int syncPhaseId = stream->m_pClock->FollowSyncPhase(shift, phasePeriod);
+    const int syncPhaseId = stream->m_pClock->FollowSyncPhase(stream->m_syncShift, phasePeriod);
     if (!stream->m_drainWait && (syncPhaseId == -1 || syncPhaseId != stream->m_syncPhaseId))
     {
       // held audio with a time, not measured late, waits behind silence for the measurement after
@@ -3016,7 +3015,8 @@ CSampleBuffer* CActiveAE::SyncStream(CActiveAEStream *stream)
       stream->m_seekStart = false;
     }
   }
-  else if (stream->m_syncState == CAESyncInfo::AESyncState::SYNC_INSYNC && m_mode == MODE_PCM)
+  else if (m_mode != MODE_RAW || (stream->m_syncState == CAESyncInfo::AESyncState::SYNC_ADJUST &&
+                                  stream->m_silentSinceSyncStart))
   {
     // the clock moved by a known shift, so samples follow it exactly and no average spans it
     double shift{0.0};
@@ -3024,23 +3024,18 @@ CSampleBuffer* CActiveAE::SyncStream(CActiveAEStream *stream)
     stream->m_pClock->FollowSyncPhase(shift, period);
     if (shift != stream->m_syncShift)
     {
-      stream->m_shiftPad += stream->m_syncShift - shift;
+      const double moved{stream->m_syncShift - shift};
       stream->m_syncShift = shift;
-      if (!stream->m_startHandedOver)
-        stream->m_syncError.SetErrorInterval(stream->GetErrorInterval());
-    }
-  }
-  else if (stream->m_syncState == CAESyncInfo::AESyncState::SYNC_ADJUST &&
-           !stream->m_syncErrorBooked && m_mode == MODE_PCM)
-  {
-    // the error not yet booked is measured anew against the moved clock
-    double shift{0.0};
-    double period{0.0};
-    stream->m_pClock->FollowSyncPhase(shift, period);
-    if (shift != stream->m_syncShift)
-    {
-      stream->m_syncShift = shift;
-      stream->m_syncError.SetErrorInterval(100ms);
+      if (stream->m_syncState == CAESyncInfo::AESyncState::SYNC_INSYNC)
+      {
+        stream->m_shiftPad += moved;
+        if (!stream->m_startHandedOver)
+          stream->m_syncError.SetErrorInterval(stream->GetErrorInterval());
+      }
+      else if (stream->m_syncErrorBooked)
+        stream->m_lastSyncError += moved;
+      else
+        stream->m_syncError.SetErrorInterval(100ms);
     }
   }
 

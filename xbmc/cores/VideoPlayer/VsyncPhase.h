@@ -35,6 +35,7 @@ public:
   //! the display latency, minus the pts of the picture on screen, DVD_NOPTS_VALUE for none.
   //! Returns the phase that holds: a running mean of the readings since the last restart,
   //! the newest weighted at least as one of the 31 in the render manager's clock sync average.
+  //! The first of them is a shift the audio follows.
   //! A phase not read at the current epoch ends when no reading can come, so not while a vsync
   //! has a `picture` to read; an ended one starts again from a reading only with `restart`. At a
   //! whole phase period off, the clock and the phase move by it together.
@@ -52,7 +53,7 @@ public:
   //! The display period and `whole` as set, without following the shift; false before a display
   //! period is set and while the phase is pending or published at an older epoch
   bool GetDisplayPeriod(double& period, bool& whole);
-  //! Asks the audio to book the phase shifts it has not followed, if there are any
+  //! Asks the audio to book the phase shifts it has not followed, if a delay change made one
   void CommitVsyncShift();
   //! Whether a commit asked for since the audio last followed is still owed, once
   bool TakeVsyncShiftCommit();
@@ -87,5 +88,7 @@ private:
   // the sum of all phase shifts, and its value when the audio last followed it
   double m_shift{0.0};
   double m_shiftFollowed{0.0};
+  // whether a delay change made a shift since then
+  bool m_delayShifted{false};
   bool m_shiftCommit{false};
 };
