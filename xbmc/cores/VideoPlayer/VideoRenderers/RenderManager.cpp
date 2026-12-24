@@ -154,7 +154,11 @@ bool CRenderManager::Configure(const VideoPicture& picture, float fps, unsigned 
         m_bTriggerUpdateResolution = true;
         // Clear stale vsync/late-frame state from the old framerate; CheckEnableClockSync() will recalibrate on the next FrameMove on the main thread.
         m_clockSync.Reset();
-        m_dvdClock.SetVsyncAdjust(0);
+        // an audio start sync stays held until the vsync thread has seen the new framerate
+        if (m_presenting)
+          m_dvdClock.GetVsyncPhase().SetVsyncPhasePending();
+        else
+          m_dvdClock.SetVsyncAdjust(0);
         m_dvdClock.GetVsyncPhase().SetPhasePeriod(0);
         m_lateframes = -1;
       }
@@ -478,7 +482,11 @@ void CRenderManager::StopPresentThread()
   if (!m_presentThread)
     return;
 
-  m_presenting = false;
+  {
+    // Configure sets the phase pending only while the presenter runs
+    std::unique_lock lock(m_statelock);
+    m_presenting = false;
+  }
   m_pRenderer->StopVsyncPresent();
   m_presentThread->StopThread(true);
   m_presentThread.reset();
