@@ -48,7 +48,7 @@ public:
   double GetSyncError();
   bool IsInSync() const; // whether the engine had the stream in sync at its last packet
   void SetSyncErrorCorrection(double correction);
-  bool TakeHandedOverSyncError(bool& exact);
+  bool TakeHandedOverSyncError();
   void SetSeekStart(bool seekStart);
 
   /*!
@@ -79,7 +79,6 @@ protected:
   double m_syncError;
   unsigned int m_syncErrorTime;
   bool m_syncErrorHandedOver{false};
-  bool m_exactHandover{false};
   std::atomic<bool> m_seekStart{false};
   double m_resampleRatio = 0.0; // invalid
   CCriticalSection m_critSection;

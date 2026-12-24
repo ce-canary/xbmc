@@ -188,7 +188,6 @@ void CEngineStats::UpdateStream(CActiveAEStream *stream)
       if (!str.m_syncPaused)
         str.m_syncState = stream->m_syncState;
       str.m_syncErrorHandedOver = stream->m_startHandedOver;
-      str.m_exactHandover = stream->m_exactHandover;
       str.m_syncError = stream->m_syncError.GetLastError(str.m_errorTime);
       if (stream->m_processingBuffers)
       {
@@ -282,7 +281,6 @@ void CEngineStats::GetSyncInfo(CAESyncInfo& info, CActiveAEStream *stream)
       info.errortime = str.m_errorTime;
       info.state = str.m_syncState;
       info.syncErrorHandedOver = str.m_syncErrorHandedOver;
-      info.exactHandover = str.m_exactHandover;
       info.rr = str.m_resampleRatio;
       str.m_handoverRead = str.m_syncState == CAESyncInfo::AESyncState::SYNC_INSYNC &&
                            str.m_syncErrorHandedOver && str.m_errorTimeTaken != str.m_errorTime;
@@ -3003,7 +3001,6 @@ CSampleBuffer* CActiveAE::SyncStream(CActiveAEStream *stream)
         stream->m_syncError.Correction(startError);
         stream->m_resampleIntegral = 0;
         stream->m_startHandedOver = true;
-        stream->m_exactHandover = false;
         CLog::Log(LOGDEBUG,
                   "ActiveAE::SyncStream - start error of {:f}, left to the player's clock",
                   startError);
@@ -3137,7 +3134,6 @@ CSampleBuffer* CActiveAE::SyncStream(CActiveAEStream *stream)
     stream->m_syncState = CAESyncInfo::AESyncState::SYNC_INSYNC;
     stream->m_syncError.Flush(1000ms);
     stream->m_syncError.Correction(handover);
-    stream->m_exactHandover = handover != 0;
     stream->m_startHandedOver = handover != 0;
     CLog::Log(LOGDEBUG, LOGAUDIO,
               "ActiveAE::SyncStream - error of {:f}, {:f} left to the player's clock", error,

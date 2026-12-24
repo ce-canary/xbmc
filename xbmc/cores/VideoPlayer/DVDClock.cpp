@@ -208,10 +208,7 @@ double CDVDClock::GetSpeedAdjust() const
   return m_speedAdjust;
 }
 
-double CDVDClock::ErrorAdjust(double error,
-                              const char* log,
-                              bool handedOver /* = false */,
-                              bool exact /* = false */)
+double CDVDClock::ErrorAdjust(double error, const char* log, bool handedOver /* = false */)
 {
   std::unique_lock lock(m_critSection);
 
@@ -227,8 +224,7 @@ double CDVDClock::ErrorAdjust(double error,
 
   adjustment = error;
 
-  // a handover under speed adjust has no clock sync phase to keep
-  if (!exact && m_vSyncAdjust != 0 && (!handedOver || m_speedAdjust == 0))
+  if (!handedOver && m_vSyncAdjust != 0)
   {
     // Audio ahead is more noticeable then audio behind video.
     // Correct if aufio is more than 20ms ahead or more then
