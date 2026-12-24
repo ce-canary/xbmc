@@ -86,11 +86,15 @@ double CVsyncPhase::ApplyVsyncPhaseReading(double step, int epoch, bool restart,
   // the lattice branch nearest to the phase held, averaged so off-lattice pictures barely move it
   vsyncPhase += (step - m_phasePeriod * std::floor(step / m_phasePeriod + 0.5)) / m_readings;
 
+  // readers measure against one id, so a phase they have not seen gets a new one; it moves the
+  // clock they read, which is a shift for audio placed before it
+  if (m_readings == 1)
+  {
+    m_shift += -m_clock.m_vSyncAdjust - vsyncPhase;
+    m_generation++;
+  }
   SetVsyncPhase(vsyncPhase);
 
-  // readers measure against one id, so a phase they have not seen gets a new one
-  if (m_state != State::PUBLISHED || m_epoch != m_clock.m_clockEpoch)
-    m_generation++;
   m_state = State::PUBLISHED;
   m_epoch = m_clock.m_clockEpoch;
   return -m_clock.m_vSyncAdjust;
@@ -111,6 +115,7 @@ void CVsyncPhase::ShiftVsyncPhase(double delay)
   if (shift != 0)
   {
     m_shift += shift;
+    m_delayShifted = true;
     m_generation++;
     SetVsyncPhase(-m_clock.m_vSyncAdjust - shift);
   }
@@ -161,6 +166,7 @@ int CVsyncPhase::FollowVsyncPhase(double& shift, double& period)
   std::unique_lock lock(m_clock.m_critSection);
 
   m_shiftFollowed = m_shift;
+  m_delayShifted = false;
   m_shiftCommit = false;
   shift = m_shift;
   period = m_state == State::NONE || m_clock.m_speedAdjust != 0 ? 0.0 : m_phasePeriod;
@@ -180,7 +186,7 @@ void CVsyncPhase::CommitVsyncShift()
 {
   std::unique_lock lock(m_clock.m_critSection);
 
-  m_shiftCommit = m_shift != m_shiftFollowed;
+  m_shiftCommit = m_delayShifted && m_shift != m_shiftFollowed;
 }
 
 bool CVsyncPhase::TakeVsyncShiftCommit()
