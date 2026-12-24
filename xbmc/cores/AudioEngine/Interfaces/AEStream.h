@@ -72,8 +72,6 @@ public:
   AESyncState state;
   //! The error is one the engine left to the player's clock
   bool syncErrorHandedOver{false};
-  //! The error handed over is for the clock to move by in full
-  bool exactHandover{false};
 };
 
 /**

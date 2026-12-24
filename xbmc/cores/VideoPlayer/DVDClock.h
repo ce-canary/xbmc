@@ -32,9 +32,8 @@ public:
   //! As GetClock(epoch, vsyncAdjust), with the speed the clock runs at, 0 while paused
   double GetClock(int& epoch, double& vsyncAdjust, double& speed);
 
-  //! A `handedOver` error is never skipped as a minor update. An `exact` error is moved by in
-  //! full, as the audio engine already quantised it.
-  double ErrorAdjust(double error, const char* log, bool handedOver = false, bool exact = false);
+  //! A `handedOver` error is moved by in full, as the audio engine already decided on it
+  double ErrorAdjust(double error, const char* log, bool handedOver = false);
   void Discontinuity(double clock, double absolute);
   //! A new clock mapping, which drops the vsync phase read on the old one
   void Discontinuity(double clock = 0LL);

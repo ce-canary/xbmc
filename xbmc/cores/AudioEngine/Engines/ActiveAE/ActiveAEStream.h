@@ -314,8 +314,6 @@ protected:
   CAESyncInfo::AESyncState m_syncState;
   // Whether an error was left to the player's clock and no error was averaged since
   bool m_startHandedOver{false};
-  // whether the error handed over is for the clock to move by in full
-  bool m_exactHandover{false};
   // the part of the muted frames' duration their whole-millisecond pause bursts left out
   double m_pauseBurstCarry{0.0};
   // whether every frame since the sync start was paused or skipped
