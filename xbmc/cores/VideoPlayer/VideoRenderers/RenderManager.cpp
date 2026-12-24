@@ -1604,7 +1604,16 @@ bool CRenderManager::IsRefreshSwitchPending() const
 
 std::optional<double> CRenderManager::GetReleaseLead()
 {
+  // the render loop holds it until the vsync presenter of a new configuration runs
+  std::unique_lock threadLock(m_presentThreadLock, std::try_to_lock);
+  if (!threadLock)
+    return {};
+
   std::unique_lock lock(m_statelock);
+
+  // no lead while the render loop configures the renderer or switches the display mode
+  if (m_renderState == STATE_CONFIGURING || m_switching)
+    return {};
 
   if (m_renderState != STATE_CONFIGURED || !m_pRenderer || m_pRenderer->GetPresentLatency() < 0)
     return UNKNOWN_RELEASE_LEAD_MS;
@@ -1616,7 +1625,7 @@ std::optional<double> CRenderManager::GetReleaseLead()
   const bool gateOpen = switchPending && IsSwitchGateOpen();
 
   std::unique_lock lock2(m_presentlock);
-  if ((switchPending && (m_startShowsAlone || gateOpen)) || m_switching || m_displayFpsStale)
+  if ((switchPending && (m_startShowsAlone || gateOpen)) || m_displayFpsStale)
     return {};
 
   return CalcReleaseLead(m_startSource);

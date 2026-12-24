@@ -168,8 +168,9 @@ public:
   /**
    * The time in ms from the release of the start picture to its scan-out, without the video
    * delay; 100 until a renderer is configured or when it does not know its present latency,
-   * empty while a refresh switch is pending that can apply before the clock starts, or the
-   * display fps is stale after a display reset
+   * empty while the render loop configures the renderer or switches the display mode, while a
+   * refresh switch is pending that can apply before the clock starts, or while the display fps
+   * is stale after a display reset
    */
   std::optional<double> GetReleaseLead();
 
@@ -346,7 +347,8 @@ protected:
   bool m_displayReset = false;
 
   //! Held across every start and stop of the thread and the renderer deletes that follow;
-  //! never taken by the thread itself or while holding another render manager lock
+  //! never taken by the thread itself or while holding another render manager lock.
+  //! GetReleaseLead only tries it
   std::mutex m_presentThreadLock;
   std::unique_ptr<CPresentThread> m_presentThread;
   std::atomic_bool m_presenting{false};
