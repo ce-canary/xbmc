@@ -48,6 +48,9 @@ public:
   float GetGuiSdrPeakLuminance() const override;
   HDR_STATUS GetOSHDRStatus() override;
 
+  // whether a switch to this mode sets the output, for any thread
+  bool ModeChangesOutput(const RESOLUTION_INFO& res) const;
+
   // prevent a stale renderer from restoring HDR GUI state owned by a newer session
   virtual uint64_t ConfigureHdrGuiSession(uint64_t owner, int colorTransfer, bool dvGraphics) = 0;
   virtual void ReleaseHdrGuiSession(uint64_t owner) = 0;
@@ -67,6 +70,8 @@ public:
   bool IsDisplayResetPending() const { return m_delayDispReset.load(); }
   std::chrono::steady_clock::time_point GetDisplayResetEnd() const { return m_dispResetEnd.load(); }
 protected:
+  bool IsCurrentMode(const RESOLUTION_INFO& current, const RESOLUTION_INFO& res) const;
+
   std::string m_framebuffer_name;
   bool IsHotplugPending() const { return m_hotplugPending.load(); }
   bool IsPresentationReady() const { return m_presentationReady; }
@@ -74,7 +79,7 @@ protected:
 
   EGLDisplay m_nativeDisplay;
 
-  RenderStereoMode m_stereo_mode;
+  std::atomic<RenderStereoMode> m_stereo_mode;
 
   std::atomic<bool> m_delayDispReset;
   XbmcThreads::EndTime<> m_dispResetTimer;
@@ -87,7 +92,7 @@ protected:
   bool m_hotplug_mode_switch{false};
   bool m_modeset_mode_switch{false};
   bool m_presentationReady{false};
-  bool m_nativeGUI;
+  std::atomic<bool> m_nativeGUI;
   static std::unique_ptr<CAMLDisplay> m_amlDisplay;
   std::unique_ptr<CAMLGBMUtils> m_amlGBMUtils{nullptr};
   std::unique_ptr<KODI::UTILS::EGL::CEGLFence> m_eglFence{nullptr};

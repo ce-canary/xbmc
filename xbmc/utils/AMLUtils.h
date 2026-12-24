@@ -18,6 +18,7 @@ extern "C"
 }
 
 class CDVDStreamInfo;
+struct RESOLUTION_INFO;
 struct bd_clip;
 using BLURAY_CLIP_INFO = bd_clip;
 
@@ -94,6 +95,7 @@ struct AMLVideoOutput
 };
 AMLVideoOutput aml_video_output(const CDVDStreamInfo& source);
 bool aml_video_started();
+bool aml_mode_changes_output(const RESOLUTION_INFO& res);
 bool aml_display_reset_pending();
 // when the last delayed display reset ended, the clock's epoch when none ran
 std::chrono::steady_clock::time_point aml_display_reset_end();

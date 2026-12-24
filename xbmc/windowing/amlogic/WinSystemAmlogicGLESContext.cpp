@@ -162,22 +162,15 @@ bool CWinSystemAmlogicGLESContext::CreateNewWindow(const std::string& name,
     "cur: iWidth: {:04d}, iHeight: {:04d}, iScreenWidth: {:04d}, iScreenHeight: {:04d}, fRefreshRate: {:02.2f}, dwFlags: {:02x}, nativeGUI: {}",
     __FUNCTION__,
     current_resolution.iWidth, current_resolution.iHeight, current_resolution.iScreenWidth, current_resolution.iScreenHeight,
-    current_resolution.fRefreshRate, current_resolution.dwFlags, m_nativeGUI);
+    current_resolution.fRefreshRate, current_resolution.dwFlags, m_nativeGUI.load());
   CLog::Log(LOGDEBUG, "CWinSystemAmlogicGLESContext::{}: "
     "res: iWidth: {:04d}, iHeight: {:04d}, iScreenWidth: {:04d}, iScreenHeight: {:04d}, fRefreshRate: {:02.2f}, dwFlags: {:02x}, nativeGUI: {}",
     __FUNCTION__,
     res.iWidth, res.iHeight, res.iScreenWidth, res.iScreenHeight, res.fRefreshRate, res.dwFlags, nativeGUI);
 
   // check if mode switch is needed
-  if (current_resolution.iWidth == res.iWidth && current_resolution.iHeight == res.iHeight &&
-      current_resolution.iScreenWidth == res.iScreenWidth &&
-      current_resolution.iScreenHeight == res.iScreenHeight && m_bFullScreen == fullScreen &&
-      current_resolution.fRefreshRate == res.fRefreshRate &&
-      (current_resolution.dwFlags & D3DPRESENTFLAG_MODEMASK) ==
-          (res.dwFlags & D3DPRESENTFLAG_MODEMASK) &&
-      m_bWindowCreated && nativeGUI == m_nativeGUI &&
-      !force_mode_switch_by_hotplug && !force_mode_switch_by_fractional_rate &&
-      !force_mode_switch_by_stereo_mode)
+  if (IsCurrentMode(current_resolution, res) && m_bFullScreen == fullScreen && m_bWindowCreated &&
+      !force_mode_switch_by_hotplug)
   {
     // the kernel decides the link colour attrs and whether a change of them needs a re-enable
     if (!m_amlDisplay->aml_display_needs_modeset())

@@ -444,6 +444,29 @@ bool CWinSystemAmlogic::CreateNewWindow(const std::string& name,
   return ret;
 }
 
+bool CWinSystemAmlogic::IsCurrentMode(const RESOLUTION_INFO& current,
+                                      const RESOLUTION_INFO& res) const
+{
+  const int fractionalRate = (res.fRefreshRate == floor(res.fRefreshRate)) ? 0 : 1;
+
+  return current.iWidth == res.iWidth && current.iHeight == res.iHeight &&
+         current.iScreenWidth == res.iScreenWidth && current.iScreenHeight == res.iScreenHeight &&
+         current.fRefreshRate == res.fRefreshRate &&
+         (current.dwFlags & D3DPRESENTFLAG_MODEMASK) == (res.dwFlags & D3DPRESENTFLAG_MODEMASK) &&
+         m_amlDisplay->aml_get_drmProperty("FRAC_RATE_POLICY", DRM_MODE_OBJECT_CONNECTOR) ==
+             fractionalRate &&
+         m_stereo_mode == m_gfxContext->GetStereoMode() &&
+         m_nativeGUI == CServiceBroker::GetSettingsComponent()->GetSettings()->GetBool(
+                            CSettings::SETTING_COREELEC_AMLOGIC_DISABLEGUISCALING);
+}
+
+bool CWinSystemAmlogic::ModeChangesOutput(const RESOLUTION_INFO& res) const
+{
+  RESOLUTION_INFO current;
+  return !m_amlDisplay->aml_get_native_resolution(&current) || !IsCurrentMode(current, res) ||
+         m_amlDisplay->aml_display_needs_modeset();
+}
+
 bool CWinSystemAmlogic::DestroyWindow()
 {
   SetPresentationReady(false);
