@@ -386,9 +386,8 @@ AMLVideoOutput aml_video_output(const CDVDStreamInfo& source)
     output.colorSpace = AVCOL_SPC_BT2020_NCL;
     output.colorPrimaries = AVCOL_PRI_BT2020;
     output.colorTransfer = AVCOL_TRC_SMPTE2084;
-    // graphics are matched to bt.709 sources only
-    const bool bt709 =
-        source.colorPrimaries == AVCOL_PRI_BT709 || source.colorPrimaries == AVCOL_PRI_UNSPECIFIED;
+    // the drivers take every sdr source but bt.2020 as bt.709; graphics are matched to those only
+    const bool bt709 = source.colorPrimaries != AVCOL_PRI_BT2020;
     if (bt709 && dvByVsEngine)
     {
       output.sdrWhite = DV_SDR_WHITE;
