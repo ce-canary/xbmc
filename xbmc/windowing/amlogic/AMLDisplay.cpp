@@ -313,7 +313,8 @@ void CAMLDRMUtils::aml_init_drmDevice()
     if (m_plane == NULL)
       continue;
 
-    if (get_drmProp(m_plane->plane_id, "type", DRM_MODE_OBJECT_PLANE) == DRM_PLANE_TYPE_PRIMARY)
+    if (get_drmProps(m_plane->plane_id, {"type"}, DRM_MODE_OBJECT_PLANE)[0] ==
+        DRM_PLANE_TYPE_PRIMARY)
       break;
 
     drmModeFreePlane(m_plane);
@@ -604,81 +605,94 @@ bool CAMLDRMUtils::aml_set_drmDevice_mode(const RESOLUTION_INFO &res, std::strin
   return ret;
 }
 
-int CAMLDRMUtils::get_drmProp(
-    unsigned int id, std::string name, unsigned int obj_type, void* data, int* data_len)
+std::vector<int> CAMLDRMUtils::get_drmProps(unsigned int id,
+                                            const std::vector<std::string>& names,
+                                            unsigned int obj_type,
+                                            void* data,
+                                            int* data_len)
 {
-  int ret = -1;
-  unsigned int i;
-  drmModeObjectPropertiesPtr props = NULL;
+  std::vector<int> values(names.size(), -1);
 
   if (!id)
-    return ret;
+    return values;
 
-  props = drmModeObjectGetProperties(m_fd, id, obj_type);
+  drmModeObjectPropertiesPtr props = drmModeObjectGetProperties(m_fd, id, obj_type);
   if (!props)
   {
     CLog::Log(LOGERROR, "CAMLDRMUtils::{} - failed to get properties", __FUNCTION__);
-    return ret;
+    return values;
   }
 
-  for (i = 0; i < props->count_props; i++)
+  // the properties of an object never change, only their values
+  std::map<std::string, DrmProp>& known = m_props[id];
+  if (known.empty())
   {
-    drmModePropertyPtr prop = drmModeGetProperty(m_fd, props->props[i]);
+    for (unsigned int i = 0; i < props->count_props; i++)
+    {
+      drmModePropertyPtr prop = drmModeGetProperty(m_fd, props->props[i]);
+      if (!prop)
+        continue;
 
-    if (!prop)
+      known.try_emplace(StringUtils::ToLower(prop->name), DrmProp{prop->prop_id, prop->flags});
+      drmModeFreeProperty(prop);
+    }
+  }
+
+  for (size_t n = 0; n < names.size(); n++)
+  {
+    const std::string& name = names[n];
+    const auto prop = known.find(StringUtils::ToLower(name));
+    if (prop == known.end())
       continue;
 
-    if (StringUtils::EqualsNoCase(prop->name, name))
+    unsigned int i = 0;
+    while (i < props->count_props && props->props[i] != prop->second.id)
+      i++;
+    if (i == props->count_props)
+      continue;
+
+    if (data && data_len && (prop->second.flags & DRM_MODE_PROP_BLOB))
     {
-      if (data && data_len && (prop->flags & DRM_MODE_PROP_BLOB))
+      drmModePropertyBlobPtr blob = drmModeGetPropertyBlob(m_fd, props->prop_values[i]);
+
+      if (!blob)
       {
-        drmModePropertyBlobPtr blob = drmModeGetPropertyBlob(m_fd, props->prop_values[i]);
-
-        if (!blob)
-        {
-          CLog::Log(LOGERROR, "CAMLDRMUtils::{} - failed to get blob data for property '{}'",
-                    __FUNCTION__, prop->name);
-          drmModeFreeProperty(prop);
-          break;
-        }
-
-        int copy_len = static_cast<int>(blob->length);
-        if (copy_len > *data_len)
-        {
-          CLog::Log(LOGWARNING,
-                    "CAMLDRMUtils::{} - blob property '{}' truncated, "
-                    "blob size: {}, buffer size: {}",
-                    __FUNCTION__, prop->name, blob->length, *data_len);
-          copy_len = *data_len;
-        }
-
-        memcpy(data, blob->data, copy_len);
-        *data_len = static_cast<int>(blob->length);
-        ret = static_cast<int>(blob->id);
-
-        CLog::Log(LOGDEBUG,
-                  "CAMLDRMUtils::{} - get blob property '{}', "
-                  "blob id: {}, length: {}",
-                  __FUNCTION__, prop->name, blob->id, blob->length);
-
-        drmModeFreePropertyBlob(blob);
-      }
-      else
-      {
-        ret = (int)props->prop_values[i];
-        CLog::Log(LOGDEBUG, LOGWINDOWING, "CAMLDRMUtils::{} - get property '{}', value: {:d}",
-                  __FUNCTION__, prop->name, ret);
+        CLog::Log(LOGERROR, "CAMLDRMUtils::{} - failed to get blob data for property '{}'",
+                  __FUNCTION__, name);
+        continue;
       }
 
-      drmModeFreeProperty(prop);
-      break;
+      int copy_len = static_cast<int>(blob->length);
+      if (copy_len > *data_len)
+      {
+        CLog::Log(LOGWARNING,
+                  "CAMLDRMUtils::{} - blob property '{}' truncated, "
+                  "blob size: {}, buffer size: {}",
+                  __FUNCTION__, name, blob->length, *data_len);
+        copy_len = *data_len;
+      }
+
+      memcpy(data, blob->data, copy_len);
+      *data_len = static_cast<int>(blob->length);
+      values[n] = static_cast<int>(blob->id);
+
+      CLog::Log(LOGDEBUG,
+                "CAMLDRMUtils::{} - get blob property '{}', "
+                "blob id: {}, length: {}",
+                __FUNCTION__, name, blob->id, blob->length);
+
+      drmModeFreePropertyBlob(blob);
     }
-
-    drmModeFreeProperty(prop);
+    else
+    {
+      values[n] = static_cast<int>(props->prop_values[i]);
+      CLog::Log(LOGDEBUG, LOGWINDOWING, "CAMLDRMUtils::{} - get property '{}', value: {:d}",
+                __FUNCTION__, name, values[n]);
+    }
   }
 
   drmModeFreeObjectProperties(props);
-  return ret;
+  return values;
 }
 
 void CAMLDRMUtils::set_drmProp(unsigned int id, std::string name,
@@ -735,8 +749,17 @@ int CAMLDRMUtils::aml_get_drmProperty(std::string name,
                                       void* data,
                                       int* data_len)
 {
+  return aml_get_drmProperties({name}, obj_type, data, data_len)[0];
+}
+
+// get the values several properties have at one time
+std::vector<int> CAMLDRMUtils::aml_get_drmProperties(const std::vector<std::string>& names,
+                                                     unsigned int obj_type,
+                                                     void* data,
+                                                     int* data_len)
+{
   std::unique_lock<CCriticalSection> lock(m_drmSection);
-  int ret = -1;
+  std::vector<int> ret(names.size(), -1);
   unsigned int id = 0;
 
   if (!aml_get_drmDevice_connected())
@@ -747,7 +770,7 @@ int CAMLDRMUtils::aml_get_drmProperty(std::string name,
       case DRM_MODE_OBJECT_CONNECTOR:
         if (m_connector)
           id = m_connector->connector_id;
-        ret = get_drmProp(id, name, obj_type, data, data_len);
+        ret = get_drmProps(id, names, obj_type, data, data_len);
         [[fallthrough]];
       default:
         return ret;
@@ -771,7 +794,7 @@ int CAMLDRMUtils::aml_get_drmProperty(std::string name,
       return ret;
   }
 
-  ret = get_drmProp(id, name, obj_type, data, data_len);
+  ret = get_drmProps(id, names, obj_type, data, data_len);
 
   return ret;
 }

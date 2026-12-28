@@ -9,7 +9,9 @@
 #include <xf86drm.h>
 #include <xf86drmMode.h>
 #include <atomic>
+#include <map>
 #include <memory>
+#include <string>
 #include <unistd.h>
 #include <utility>
 #include <vector>
@@ -98,6 +100,10 @@ public:
                           unsigned int obj_type,
                           void* data = nullptr,
                           int* data_len = nullptr);
+  std::vector<int> aml_get_drmProperties(const std::vector<std::string>& names,
+                                         unsigned int obj_type,
+                                         void* data = nullptr,
+                                         int* data_len = nullptr);
   void aml_set_drmProperty(std::string name, unsigned int obj_type, unsigned int value);
   void aml_set_drmProperty(std::string name, unsigned int obj_type, std::string value);
   int aml_get_drmDevice_modes_count(drmModeConnection *connection);
@@ -115,17 +121,25 @@ public:
   }
   int GetOutFenceFd() const { return m_outFenceFd; }
 private:
+  struct DrmProp
+  {
+    uint32_t id;
+    uint32_t flags;
+  };
+
   void CleanAndClose();
   void aml_init_drmDevice_display();
   void aml_set_framebuffer_resolution(unsigned int width,
                                       unsigned int height,
                                       std::string framebuffer_name);
   int aml_get_drmDevice();
-  int get_drmProp(unsigned int id,
-                  std::string name,
-                  unsigned int obj_type,
-                  void* data = nullptr,
-                  int* data_len = nullptr);
+  //! the values of `names` from one read of the object, -1 where it has none; data takes the blob
+  //! of a blob property, so it goes with one name
+  std::vector<int> get_drmProps(unsigned int id,
+                                const std::vector<std::string>& names,
+                                unsigned int obj_type,
+                                void* data = nullptr,
+                                int* data_len = nullptr);
   void set_drmProp(unsigned int id, std::string name,
     unsigned int obj_type, unsigned int value, drmModeAtomicReqPtr req);
   bool SupportsFormat(drmModePlane *plane, uint32_t format);
@@ -135,6 +149,8 @@ private:
   int m_ScreenWidth;
   int m_ScreenHeight;
   CCriticalSection m_drmSection;
+  //! per object, its properties by lower case name
+  std::map<uint32_t, std::map<std::string, DrmProp>> m_props;
 
   drmModeResPtr m_resources{nullptr};
   drmModeConnectorPtr m_connector{nullptr};
@@ -177,6 +193,11 @@ public:
                           int* data_len = nullptr) const
   {
     return m_amlDRMUtils->aml_get_drmProperty(name, obj_type, data, data_len);
+  }
+  std::vector<int> aml_get_drmProperties(const std::vector<std::string>& names,
+                                         unsigned int obj_type) const
+  {
+    return m_amlDRMUtils->aml_get_drmProperties(names, obj_type);
   }
   void aml_set_drmProperty(std::string name, unsigned int obj_type, unsigned int value)
     { m_amlDRMUtils->aml_set_drmProperty(name, obj_type, value); }
