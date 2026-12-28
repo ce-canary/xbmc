@@ -166,7 +166,7 @@ public:
                          KODI::RENDERING::CAPTURE::CaptureResult& result);
   //! Render thread: the GUI readback in result with the presented video blended under it on
   //! Lock, as sRGB pixels of its size: RGBA, RGB24 for a STANDARD shot; a NATIVE shot describes
-  //! its own.
+  //! its own. Without a vdin video input the readback stays.
   void CreateCompositePixels(KODI::RENDERING::CAPTURE::CaptureResult& result);
 
   //! Render thread: continuous sRGB BGRA pixels of the screen in result, read at each Lock, so they

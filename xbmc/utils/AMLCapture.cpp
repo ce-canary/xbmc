@@ -263,6 +263,12 @@ const std::vector<AMLCaptureDevice>& FindDevices()
   return found;
 }
 
+bool HasInput(AMLCaptureInput input)
+{
+  return std::ranges::any_of(FindDevices(), [input](const AMLCaptureDevice& device)
+                             { return device.Offers(input); });
+}
+
 float GetPeak(float titlePeak, float fallback)
 {
   return titlePeak > 0 ? titlePeak : fallback;
@@ -666,14 +672,18 @@ public:
     }
     else if (session)
       ok = session->ReadVideo(m_gui.screenshot, m_streamWidth, m_streamHeight, blend);
-    // the GUI alone is clear where the video shows, and in an HDR coding would pass for SDR
-    if (!ok)
+    if (!ok && !native)
     {
-      if (rgb)
-        CLog::Log(LOGWARNING, "CAMLCapture::{}: no screenshot, the video read failed",
-                  __FUNCTION__);
-      m_buffer.reset();
+      CLog::Log(session && session->IsPresented() ? LOGWARNING : LOGDEBUG,
+                "CAMLCapture::{}: the video read failed, only the GUI is captured", __FUNCTION__);
+      m_video = {};
+      AMLCaptureFrame none;
+      none.color.luminance = PQ_PEAK_NITS;
+      CAMLCaptureConvert convert;
+      ok = blend(none, convert);
     }
+    if (!ok)
+      m_buffer.reset();
     return m_buffer.get();
   }
 
@@ -2738,7 +2748,7 @@ void CAMLCapture::CreateCompositePixels(CaptureResult& result)
   using KODI::WINDOWING::AML::CWinSystemAmlogicGLESContext;
 
   auto* winSystem = dynamic_cast<CWinSystemAmlogicGLESContext*>(CServiceBroker::GetWinSystem());
-  if (!winSystem)
+  if (!winSystem || !HasInput(AMLCaptureInput::VIDEO))
     return;
 
   AMLCaptureCoding coding;
@@ -2763,9 +2773,7 @@ void CAMLCapture::CreateCompositePixels(CaptureResult& result)
 
 void CAMLCapture::CreateLivePixels(int width, int height, CaptureResult& result)
 {
-  const std::vector<AMLCaptureDevice>& devices = FindDevices();
-  if (std::none_of(devices.begin(), devices.end(), [](const AMLCaptureDevice& device)
-                   { return device.Offers(AMLCaptureInput::SCREEN); }))
+  if (!HasInput(AMLCaptureInput::SCREEN))
     return;
 
   const auto session = Get();

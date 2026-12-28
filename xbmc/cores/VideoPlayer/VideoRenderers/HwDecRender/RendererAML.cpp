@@ -215,8 +215,8 @@ bool CRendererAML::CompositeVideoCapture(KODI::RENDERING::CAPTURE::CaptureResult
 
   // with no video on screen a native screenshot is the GUI readback, which loses nothing
   const CaptureScreenshot shot = GetScreenshotType(result.screenshot);
-  if (m_capture && m_capture->IsPresented() &&
-      (shot != CaptureScreenshot::NATIVE || !m_capture->GetVisibleRect().IsEmpty()))
+  if (m_capture && (shot != CaptureScreenshot::NATIVE ||
+                    (m_capture->IsPresented() && !m_capture->GetVisibleRect().IsEmpty())))
   {
     result.screenshot = shot;
     m_capture->CreateCompositePixels(result);
