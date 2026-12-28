@@ -2107,16 +2107,36 @@ AMLCaptureRead CAMLCapture::Read(AMLCaptureInput input, int width, int height, c
   // a refused open moves the consumer to the next engine placement gives it, until none is left
   for (;;)
   {
-    int engine = -1;
-    {
-      std::lock_guard lock(m_lock);
-      Place();
-      engine = FindConsumer(input, width, height)->engine;
-    }
+    std::unique_lock lock(m_lock);
+    Place();
+    const int engine = FindConsumer(input, width, height)->engine;
     if (engine < 0)
       return AMLCaptureRead::ENDED;
 
-    std::unique_lock open(m_engines[engine].open);
+    // a reader the stream serves lets one it does not serve go first, as the open lock picks any
+    Engine& node = m_engines[engine];
+    m_streamsChanged.wait(lock,
+                          [&node, input]
+                          {
+                            const uint32_t inputs = node.stream ? node.stream->GetInputs() : 0;
+                            return !(inputs & Bit(input)) ||
+                                   std::ranges::none_of(
+                                       INPUTS,
+                                       [&](AMLCaptureInput tap)
+                                       {
+                                         return !(inputs & Bit(tap)) &&
+                                                node.waiting[static_cast<size_t>(tap)] > 0;
+                                       });
+                          });
+    int& waiting = node.waiting[static_cast<size_t>(input)];
+    waiting++;
+    lock.unlock();
+    std::unique_lock open(node.open);
+    lock.lock();
+    waiting--;
+    m_streamsChanged.notify_all();
+    lock.unlock();
+
     bool refused = false;
     const AMLCaptureRead result = ReadStream(open, static_cast<size_t>(engine), input,
                                              V4L2_PIX_FMT_NV12, width, height, read, refused);
@@ -2268,6 +2288,7 @@ AMLCaptureRead CAMLCapture::ReadStream(std::unique_lock<std::mutex>& open,
   bool update = false;
   bool turns = false;
   bool served = false;
+  bool alone = false;
   uint32_t epoch = 0;
   std::shared_ptr<CStream> stream;
   std::shared_ptr<CStream> stale;
@@ -2289,7 +2310,8 @@ AMLCaptureRead CAMLCapture::ReadStream(std::unique_lock<std::mutex>& open,
       Plan plan = plans[engine];
       // on a node without turns, or with an input it refused, each reader runs its own input, at
       // the size its consumers read
-      if ((node.unscheduled || (node.busy & plan.inputs)) && std::popcount(plan.inputs) > 1)
+      alone = node.unscheduled || (node.busy & plan.inputs);
+      if (alone && std::popcount(plan.inputs) > 1)
       {
         plan = {Bit(input)};
         for (const Consumer& consumer : m_consumers)
@@ -2463,7 +2485,8 @@ AMLCaptureRead CAMLCapture::ReadStream(std::unique_lock<std::mutex>& open,
     }
     m_framePeriodMs = stream->GetFramePeriodMs();
   }
-  if (!shot && open.owns_lock())
+  // readers that each run their own input would take the stream from one that still waits
+  if (!shot && !alone && open.owns_lock())
     open.unlock();
 
   const int waitMs = static_cast<int>(std::ceil(FRAME_WAIT_PERIODS * stream->GetFramePeriodMs()));
@@ -2539,6 +2562,9 @@ AMLCaptureRead CAMLCapture::ReadStream(std::unique_lock<std::mutex>& open,
       CLog::Log(LOGWARNING, "CAMLCapture::{}: stream stopped", __FUNCTION__);
     return AMLCaptureRead::ENDED;
   }
+
+  if (alone)
+    open.unlock();
 
   // a mode set or a new colour since the frame began leaves its colours unknown
   const std::optional<AMLCaptureColor> color = GetColor();

@@ -13,6 +13,7 @@
 #include "utils/AMLCaptureConvert.h"
 #include "utils/Geometry.h"
 
+#include <array>
 #include <atomic>
 #include <condition_variable>
 #include <functional>
@@ -216,9 +217,12 @@ private:
   struct Engine
   {
     std::shared_ptr<CStream> stream;
-    //! serializes the opens and closes of its readers; a shot holds it across its stream, never
-    //! taken by Stop or by a frame's return
+    //! serializes the opens and closes of its readers; a shot holds it across its stream, and a
+    //! reader that runs its input alone until it has its frame; never taken by Stop or by a
+    //! frame's return
     std::mutex open;
+    //! per AMLCaptureInput, the readers waiting for `open`
+    std::array<int, 2> waiting{};
     //! the inputs an open of the node was refused for
     uint32_t busy{0};
     //! busy holds both inputs because another user owned the node
@@ -234,10 +238,11 @@ private:
   //! Keeps a stream of input at least width x height running until the last lease is released.
   std::shared_ptr<void> Lease(AMLCaptureInput input, int width, int height);
   void CloseIdle();
-  //! `open` holds the open lock of `engine`, which an NV12 read releases once its stream runs or
-  //! while its buffers grow; `use` runs on buffer `index`, which is returned after it. `refused`
-  //! tells that a refused open changed the placement, so the reader reads again. With `logCause`,
-  //! it logs why it gets no frame
+  //! `open` holds the open lock of `engine`, which an NV12 read releases once its stream runs, or
+  //! once it has its frame where each reader runs its own input, or while its buffers grow; `use`
+  //! runs on buffer `index`, which is returned after it. `refused` tells that a refused open
+  //! changed the placement, so the reader reads again. With `logCause`, it logs why it gets no
+  //! frame
   AMLCaptureRead ReadStream(std::unique_lock<std::mutex>& open,
                             size_t engine,
                             AMLCaptureInput input,
@@ -275,6 +280,7 @@ private:
   //! streams that hold their node and the line width all captures share without being an
   //! engine's: still opening, or taken and not gone yet
   int m_closing{0};
+  //! a stream closed or runs, or a reader took its turn at an engine
   std::condition_variable m_streamsChanged;
   std::vector<Consumer> m_consumers;
   bool m_displayLost{false};
