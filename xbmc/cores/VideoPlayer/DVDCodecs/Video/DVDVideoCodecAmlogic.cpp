@@ -578,6 +578,15 @@ bool CDVDVideoCodecAmlogic::AddData(const DemuxPacket &packet)
       m_pendingMeta.structure = m_streamMeta.structure;
     }
 
+    // the statics repeat rarely, so they persist where a skip cannot drop them
+    const auto persistStatics = [this]
+    {
+      if (!m_pendingMeta.hdrMdcv.empty())
+        m_streamMeta.hdrMdcv = m_pendingMeta.hdrMdcv;
+      if (!m_pendingMeta.hdrCll.empty())
+        m_streamMeta.hdrCll = m_pendingMeta.hdrCll;
+    };
+
     // latch from the original demuxer payload, before Convert() can strip or
     // rewrite it. Dual-track streams are latched from the base layer at pair
     // completion: the EL carries its own static SEIs with different values
@@ -588,11 +597,7 @@ bool CDVDVideoCodecAmlogic::AddData(const DemuxPacket &packet)
         case AV_CODEC_ID_HEVC:
           AMLLatchHevcDoviRpu(pData, iSize, m_nalLengthSize, m_pendingMeta);
           AMLLatchHevcSei(pData, iSize, m_nalLengthSize, m_pendingMeta);
-          // the statics repeat rarely, so they persist where a skip cannot drop them
-          if (!m_pendingMeta.hdrMdcv.empty())
-            m_streamMeta.hdrMdcv = m_pendingMeta.hdrMdcv;
-          if (!m_pendingMeta.hdrCll.empty())
-            m_streamMeta.hdrCll = m_pendingMeta.hdrCll;
+          persistStatics();
           break;
         case AV_CODEC_ID_AV1:
           AMLLatchAv1Metadata(pData, iSize, m_pendingMeta);
@@ -612,6 +617,7 @@ bool CDVDVideoCodecAmlogic::AddData(const DemuxPacket &packet)
           return true;
         AMLLatchHevcDoviRpu(elData, packet.elSize, m_nalLengthSize, m_pendingMeta);
         AMLLatchHevcSei(pData, iSize, m_nalLengthSize, m_pendingMeta);
+        persistStatics();
       }
       else
       {
