@@ -9,13 +9,14 @@
 #pragma once
 
 #include "cores/VideoPlayer/VideoRenderers/BaseRenderer.h"
+#include "utils/AMLCapture.h"
 #include "windowing/Resolution.h"
 
 #include <atomic>
 #include <memory>
 #include <mutex>
+#include <optional>
 
-class CAMLCapture;
 class CAMLCodec;
 struct AMLFrameMetadata;
 
@@ -93,5 +94,7 @@ private:
   //! Frame last released to amvideo, whose metadata goes out when the frame is shown
   uint32_t m_releasedToken{0};
   std::shared_ptr<const AMLFrameMetadata> m_releasedMeta;
+  std::optional<AMLCaptureSource> m_releasedSource;
+  bool m_dolbyVision{false};
   std::shared_ptr<CAMLCapture> m_capture;
 };

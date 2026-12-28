@@ -7,6 +7,7 @@
 
 #pragma once
 
+#include "cores/VideoPlayer/Interface/StreamInfo.h"
 #include "guilib/DispResource.h"
 #include "rendering/capture/CaptureTypes.h"
 #include "utils/AMLCaptureConvert.h"
@@ -22,13 +23,18 @@
 
 struct AMLFrameMetadata;
 
-//! What the renderer knows about the playing video, and the title peak of the frame on screen
+//! What the renderer knows about the picture on screen
 struct AMLCaptureSource
 {
+  //! the output of the decoder
   bool dolbyVision{false};
+  //! of the stream, before a conversion
+  StreamHdrType hdrType{StreamHdrType::HDR_TYPE_NONE};
   AVColorTransferCharacteristic transfer{AVCOL_TRC_UNSPECIFIED};
-  //! in cd/m2 from the HDR statics, 0 without them
-  float titlePeak{0.0f};
+  //! where the output puts SDR white, in cd/m2, and the gamma below it; 0 when not known
+  float sdrWhite{0.0f};
+  float sdrGamma{0.0f};
+  std::shared_ptr<const AMLFrameMetadata> metadata;
 };
 
 //! The vdin loopback inputs: the video layer, and the screen as shown
@@ -117,10 +123,11 @@ public:
   void OnLostDisplay() override;
   void OnResetDisplay() override;
 
-  void Configure(const AMLCaptureSource& source);
-  void SetPresented();
-  //! the renderer releases the session: no video is presented, the source is gone and the video
-  //! consumers lapse
+  //! the picture before it can stay on screen, so its source stays until the next SetPresented
+  void Configure();
+  //! a picture of `source` is on screen
+  void SetPresented(const AMLCaptureSource& source);
+  //! the renderer releases the session: no video is presented and the video consumers lapse
   void ClearPresented();
   bool IsPresented() const;
   //! Render thread: the video destination in GUI coordinates
@@ -270,8 +277,10 @@ private:
   uint32_t m_displayEpoch{0};
   float m_framePeriodMs{0.0f};
   AMLCaptureSource m_source;
-  //! the frame metadata the title peak in m_source was decoded from
+  //! the frame metadata m_titlePeak was decoded from
   std::shared_ptr<const AMLFrameMetadata> m_staticsMeta;
+  //! in cd/m2 from the HDR statics, 0 without them
+  float m_titlePeak{0.0f};
   CRect m_videoRect;
   std::atomic<bool> m_presented{false};
 };

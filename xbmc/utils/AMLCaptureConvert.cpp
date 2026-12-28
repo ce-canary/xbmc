@@ -639,17 +639,38 @@ bool CAMLCaptureConvert::Convert(const AMLCaptureImage& src,
 
   const bool toneMap =
       color.signal != AMLCaptureSignal::SDR && color.signal != AMLCaptureSignal::DV_SDR;
-  if (toneMap && (color.luminance != m_toneMapLuminance || m_toneMap.empty()))
+  const bool sdrSource = toneMap && color.sdrGamma > 0;
+  if (toneMap && (color.luminance != m_toneMapLuminance || color.sdrGamma != m_toneMapSdrGamma ||
+                  m_toneMap.empty()))
   {
-    // the shader clips at half the peak; white at the peak rolls the highlights off instead
-    const double white = Hable(TONEMAP_SCALE * static_cast<double>(color.luminance) / PQ_PEAK_NITS);
-    m_toneMap = MakeLogTable(
-        [white](double linear)
-        {
-          const double mapped = std::clamp(Hable(linear * TONEMAP_SCALE) / white, 0.0, 1.0);
-          return LinearToSdr(mapped / linear);
-        });
+    const double luminance = static_cast<double>(color.luminance);
+    if (sdrSource)
+    {
+      const double exponent = 1 / static_cast<double>(color.sdrGamma);
+      const double white = std::pow(luminance, exponent);
+      // the hdr module codes sdr by a plain power law, the dolby vision core with a black
+      const double black =
+          color.signal == AMLCaptureSignal::PQ ? 0.0 : std::pow(DV_SDR_BLACK_NITS, exponent);
+      m_toneMap = MakeLogTable(
+          [exponent, white, black](double linear)
+          {
+            return std::max((std::pow(linear * PQ_PEAK_NITS, exponent) - black) / (white - black),
+                            0.0);
+          });
+    }
+    else
+    {
+      // the shader clips at half the peak; white at the peak rolls the highlights off instead
+      const double white = Hable(TONEMAP_SCALE * luminance / PQ_PEAK_NITS);
+      m_toneMap = MakeLogTable(
+          [white](double linear)
+          {
+            const double mapped = std::clamp(Hable(linear * TONEMAP_SCALE) / white, 0.0, 1.0);
+            return LinearToSdr(mapped / linear);
+          });
+    }
     m_toneMapLuminance = color.luminance;
+    m_toneMapSdrGamma = color.sdrGamma;
   }
 
   const Tables& tables = GetTables();
@@ -695,8 +716,22 @@ bool CAMLCaptureConvert::Convert(const AMLCaptureImage& src,
     }
 
     if (toneMap)
-    {
       ApplyRow(BT2020_TO_BT709, p, dst.width);
+    if (sdrSource)
+    {
+      // a pixel brighter than white keeps its hue
+      const float white = color.luminance / static_cast<float>(PQ_PEAK_NITS);
+      const float* encode = m_toneMap.data();
+      for (int x = 0; x < dst.width; x++)
+      {
+        const float brightest = std::max({p[0][x], p[1][x], p[2][x]});
+        const float scale = brightest > white ? white / brightest : 1.0f;
+        for (float* v : p)
+          v[x] = LookupLog(encode, v[x] * scale);
+      }
+    }
+    else if (toneMap)
+    {
       // the curve at the brightest channel scales the pixel, which keeps its hue (libplacebo
       // PL_TONE_MAP_MAX, ffmpeg vf_tonemap without desaturation); a channel past the PQ range
       // scales to white with the others

@@ -8,16 +8,10 @@
 #include "utils/AMLCapture.h"
 
 #include "ServiceBroker.h"
-#include "application/ApplicationComponents.h"
-#include "application/ApplicationPlayer.h"
 #include "cores/VideoPlayer/DVDCodecs/Video/AMLCodec.h"
 #include "cores/VideoPlayer/DVDCodecs/Video/AMLFrameMetadata.h"
-#include "cores/VideoPlayer/Interface/StreamInfo.h"
 #include "jobs/JobManager.h"
 #include "rendering/capture/CapturePixels.h"
-#include "settings/Settings.h"
-#include "settings/SettingsComponent.h"
-#include "utils/AMLUtils.h"
 #include "utils/Base64.h"
 #include "utils/log.h"
 #include "windowing/GraphicContext.h"
@@ -269,9 +263,9 @@ const std::vector<AMLCaptureDevice>& FindDevices()
   return found;
 }
 
-float GetPeak(const AMLCaptureSource& source, float fallback)
+float GetPeak(float titlePeak, float fallback)
 {
-  return source.titlePeak > 0 ? source.titlePeak : fallback;
+  return titlePeak > 0 ? titlePeak : fallback;
 }
 
 // the stream size that holds width x height pixels in the normalized crop
@@ -1770,12 +1764,10 @@ void CAMLCapture::OnResetDisplay()
   m_displayReset.notify_all();
 }
 
-void CAMLCapture::Configure(const AMLCaptureSource& source)
+void CAMLCapture::Configure()
 {
   std::lock_guard lock(m_lock);
 
-  m_source = source;
-  m_staticsMeta.reset();
   m_presented = false;
   m_videoRect = {};
   ClearBusy();
@@ -1783,8 +1775,11 @@ void CAMLCapture::Configure(const AMLCaptureSource& source)
     engine.unscheduled = false;
 }
 
-void CAMLCapture::SetPresented()
+void CAMLCapture::SetPresented(const AMLCaptureSource& source)
 {
+  std::lock_guard lock(m_lock);
+
+  m_source = source;
   m_presented = true;
 }
 
@@ -1800,8 +1795,6 @@ void CAMLCapture::ClearPresented()
     std::lock_guard lock(m_lock);
 
     m_presented = false;
-    m_source = {};
-    m_staticsMeta.reset();
     // a video consumer lapses with the video, so its engine stops until the next video is read
     const uint32_t read = GetReadInputs();
     for (Consumer& consumer : m_consumers)
@@ -2239,9 +2232,6 @@ AMLCaptureRead CAMLCapture::ReadStream(std::unique_lock<std::mutex>& open,
   uint32_t epoch = 0;
   std::shared_ptr<CStream> stream;
   std::shared_ptr<CStream> stale;
-  AMLCaptureSource source;
-  // the store lock is never taken under m_lock
-  AMLFrameMetadataPtr meta = CAMLFrameMetadataStore::GetInstance().Get();
   {
     std::lock_guard lock(m_lock);
     if (!CanRead(input))
@@ -2286,35 +2276,6 @@ AMLCaptureRead CAMLCapture::ReadStream(std::unique_lock<std::mutex>& open,
         stale = TakeStream(engine);
     }
     stream = node.stream;
-    // the metadata object changes with the dynamic payloads, the statics rarely
-    if (meta != m_staticsMeta &&
-        (!meta || !m_staticsMeta || meta->hdrMdcv != m_staticsMeta->hdrMdcv ||
-         meta->hdrCll != m_staticsMeta->hdrCll))
-    {
-      // the order and limits of ffmpeg (ff_determine_signal_peak, ff_h2645_sei_to_frame): MaxCLL,
-      // else the mastering display maximum, in 0.0001 cd/m2
-      const std::string cll = meta ? Base64::Decode(meta->hdrCll) : "";
-      const std::string mdcv = meta ? Base64::Decode(meta->hdrMdcv) : "";
-      const auto field = [](const std::string& sei, size_t offset, size_t bytes)
-      {
-        uint32_t value = 0;
-        for (size_t i = offset; i < offset + bytes; i++)
-          value = value << 8 | static_cast<uint8_t>(sei[i]);
-        return value;
-      };
-      const uint32_t maxCll = cll.size() >= 4 ? field(cll, 0, 2) : 0;
-      const uint32_t maxLuminance = mdcv.size() >= 24 ? field(mdcv, 16, 4) : 0;
-      const uint32_t minLuminance = mdcv.size() >= 24 ? field(mdcv, 20, 4) : 0;
-      if (maxCll > 0)
-        m_source.titlePeak = static_cast<float>(maxCll);
-      else if (maxLuminance >= 50000 && maxLuminance <= 100000000 && minLuminance <= 50000 &&
-               minLuminance < maxLuminance)
-        m_source.titlePeak = static_cast<float>(maxLuminance / 10000);
-      else
-        m_source.titlePeak = 0.0f;
-    }
-    m_staticsMeta = std::move(meta);
-    source = m_source;
   }
   Close(stale);
   stale.reset();
@@ -2537,31 +2498,58 @@ AMLCaptureRead CAMLCapture::ReadStream(std::unique_lock<std::mutex>& open,
     return AMLCaptureRead::ENDED;
   }
 
+  AMLCaptureSource source;
+  float titlePeak = 0.0f;
+  {
+    std::lock_guard lock(m_lock);
+    // the metadata object changes with the dynamic payloads, the statics rarely
+    const AMLFrameMetadataPtr& meta = m_source.metadata;
+    if (!meta)
+      m_titlePeak = 0.0f;
+    else if (meta != m_staticsMeta && (!m_staticsMeta || meta->hdrMdcv != m_staticsMeta->hdrMdcv ||
+                                       meta->hdrCll != m_staticsMeta->hdrCll))
+    {
+      // the order and limits of ffmpeg (ff_determine_signal_peak, ff_h2645_sei_to_frame): MaxCLL,
+      // else the mastering display maximum, in 0.0001 cd/m2
+      const std::string cll = Base64::Decode(meta->hdrCll);
+      const std::string mdcv = Base64::Decode(meta->hdrMdcv);
+      const auto field = [](const std::string& sei, size_t offset, size_t bytes)
+      {
+        uint32_t value = 0;
+        for (size_t i = offset; i < offset + bytes; i++)
+          value = value << 8 | static_cast<uint8_t>(sei[i]);
+        return value;
+      };
+      const uint32_t maxCll = cll.size() >= 4 ? field(cll, 0, 2) : 0;
+      const uint32_t maxLuminance = mdcv.size() >= 24 ? field(mdcv, 16, 4) : 0;
+      const uint32_t minLuminance = mdcv.size() >= 24 ? field(mdcv, 20, 4) : 0;
+      if (maxCll > 0)
+        m_titlePeak = static_cast<float>(maxCll);
+      else if (maxLuminance >= 50000 && maxLuminance <= 100000000 && minLuminance <= 50000 &&
+               minLuminance < maxLuminance)
+        m_titlePeak = static_cast<float>(maxLuminance / 10000);
+      else
+        m_titlePeak = 0.0f;
+    }
+    m_staticsMeta = meta;
+    source = m_source;
+    titlePeak = m_titlePeak;
+  }
+
   AMLCaptureFrame frame;
   AMLCaptureColor& color = frame.color;
   auto* winSystem = dynamic_cast<CWinSystemAmlogic*>(CServiceBroker::GetWinSystem());
   CAMLDisplay* display = winSystem ? winSystem->GetAmlDisplay() : nullptr;
   if (display && display->aml_get_display_connected())
   {
-    bool sourcePQ = source.transfer == AVCOL_TRC_SMPTE2084;
-    bool sourceHLG = source.transfer == AVCOL_TRC_ARIB_STD_B67;
-    // hdr2sdr and sdr2hdr give the picture the output colour; the stream keeps the source type
-    const auto settings = CServiceBroker::GetSettingsComponent()->GetSettings();
-    if (!source.dolbyVision && (settings->GetBool(CSettings::SETTING_COREELEC_AMLOGIC_HDR2SDR) ||
-                                settings->GetBool(CSettings::SETTING_COREELEC_AMLOGIC_SDR2HDR)))
-    {
-      const auto& components = CServiceBroker::GetAppComponents();
-      const auto appPlayer = components.GetComponent<CApplicationPlayer>();
-      VideoStreamInfo stream;
-      appPlayer->GetVideoStreamInfo(CURRENT_STREAM, stream);
-      if (stream.valid &&
-          (aml_convert_to_sdr(stream.hdrType) || aml_convert_to_hdr(stream.hdrType)))
-      {
-        sourceHLG = stream.hdrType == StreamHdrType::HDR_TYPE_HLG;
-        sourcePQ = stream.hdrType != StreamHdrType::HDR_TYPE_NONE && !sourceHLG;
-      }
-    }
-    bool mapped = !sourcePQ;
+    const bool sourceHLG =
+        source.transfer == AVCOL_TRC_ARIB_STD_B67 || source.hdrType == StreamHdrType::HDR_TYPE_HLG;
+    // HDR10 can be known by its mastering display alone
+    const bool sourcePQ = source.transfer == AVCOL_TRC_SMPTE2084 ||
+                          (source.transfer == AVCOL_TRC_UNSPECIFIED && !sourceHLG &&
+                           source.hdrType != StreamHdrType::HDR_TYPE_NONE);
+    const bool sourceSdr =
+        source.hdrType == StreamHdrType::HDR_TYPE_NONE && !sourcePQ && !sourceHLG;
 
     // hdr_conversion_ctrl does not follow the DV core, so it is read only without DV; under DV,
     // vdin sees the core3 input in every mode
@@ -2576,7 +2564,6 @@ AMLCaptureRead CAMLCapture::ReadStream(std::unique_lock<std::mutex>& open,
           {
             color.signal = AMLCaptureSignal::DV_LL;
             color.displayMapped = true;
-            mapped = true;
           }
           else
             color.signal = AMLCaptureSignal::DV_TV_LED;
@@ -2584,7 +2571,6 @@ AMLCaptureRead CAMLCapture::ReadStream(std::unique_lock<std::mutex>& open,
         case DvMode::HDR10:
           color.signal = AMLCaptureSignal::DV_HDR10;
           color.displayMapped = true;
-          mapped = true;
           break;
         case DvMode::SDR10:
         case DvMode::SDR8:
@@ -2626,16 +2612,23 @@ AMLCaptureRead CAMLCapture::ReadStream(std::unique_lock<std::mutex>& open,
       case AMLCaptureSignal::PQ:
       case AMLCaptureSignal::DV_LL:
       case AMLCaptureSignal::DV_HDR10:
-        color.luminance = mapped ? MAPPED_PEAK_NITS : GetPeak(source, PQ_PEAK_NITS);
+        color.luminance = color.displayMapped ? MAPPED_PEAK_NITS : GetPeak(titlePeak, PQ_PEAK_NITS);
         break;
       case AMLCaptureSignal::HLG:
         color.luminance = HLG_PEAK_NITS;
         break;
       case AMLCaptureSignal::DV_TV_LED:
-        color.luminance = GetPeak(source, source.dolbyVision ? TVLED_PEAK_NITS : MAPPED_PEAK_NITS);
+        color.luminance =
+            GetPeak(titlePeak, source.dolbyVision ? TVLED_PEAK_NITS : MAPPED_PEAK_NITS);
         break;
       default:
         break;
+    }
+    // a converter puts SDR white at a fixed luminance; for a BT.2020 source it is not known
+    if (sourceSdr && source.sdrWhite > 0)
+    {
+      color.luminance = source.sdrWhite;
+      color.sdrGamma = source.sdrGamma;
     }
   }
 

@@ -39,6 +39,8 @@ struct AMLCaptureColor
   float luminance{0.0f};
   //! an output mode display-mapped the signal, so it is not the content
   bool displayMapped{false};
+  //! the gamma an SDR source with its white at `luminance` was converted by, 0 for an HDR source
+  float sdrGamma{0.0f};
 };
 
 //! The coding of an R'G'B' image: SDR BT.709, or BT.2020 with SDR white at whiteNits
@@ -113,10 +115,10 @@ public:
   CAMLCaptureConvert& operator=(const CAMLCaptureConvert&) = delete;
 
   //! Copy the NV12 image src out of its mapping, or unpack a full pack src, scale it to the size
-  //! of dst and convert it to SDR, tonemapping HDR, then to coding as the GUI places SDR. dst is
-  //! AV_PIX_FMT_BGRA, AV_PIX_FMT_RGB24 or AV_PIX_FMT_RGBA64LE. Where gui, a premultiplied 8-bit
-  //! overlay of the size of dst, is clear, the pixel goes to sdr, AV_PIX_FMT_RGBA of that size,
-  //! in SDR instead.
+  //! of dst and convert it to SDR, tonemapping HDR and taking a converted SDR source back to its
+  //! own codes, then to coding as the GUI places SDR. dst is AV_PIX_FMT_BGRA, AV_PIX_FMT_RGB24 or
+  //! AV_PIX_FMT_RGBA64LE. Where gui, a premultiplied 8-bit overlay of the size of dst, is clear,
+  //! the pixel goes to sdr, AV_PIX_FMT_RGBA of that size, in SDR instead.
   bool Convert(const AMLCaptureImage& src,
                const AMLCaptureColor& color,
                const AMLCaptureCoding& coding,
@@ -168,4 +170,5 @@ private:
   CAMLCaptureScratch<uint16_t> m_composite;
   std::vector<float> m_toneMap;
   float m_toneMapLuminance{0.0f};
+  float m_toneMapSdrGamma{0.0f};
 };

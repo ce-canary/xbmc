@@ -38,7 +38,8 @@ public:
   CAMLVideoBuffer(int id) : CVideoBuffer(id) {};
   void Set(CDVDVideoCodecAmlogic *codec, std::shared_ptr<CAMLCodec> amlcodec, int amlDuration, uint32_t bufferIndex,
            bool progressive, uint32_t metadataToken, AMLFrameMetadataPtr metadata, float sdrWhite,
-           float sdrGamma)
+           float sdrGamma, StreamHdrType sourceHdrType,
+           AVColorTransferCharacteristic sourceTransfer)
   {
     m_codec = codec;
     m_amlCodec = amlcodec;
@@ -49,6 +50,8 @@ public:
     m_metadata = std::move(metadata);
     m_sdrWhite = sdrWhite;
     m_sdrGamma = sdrGamma;
+    m_sourceHdrType = sourceHdrType;
+    m_sourceTransfer = sourceTransfer;
   }
 
   CDVDVideoCodecAmlogic* m_codec;
@@ -60,6 +63,9 @@ public:
   AMLFrameMetadataPtr m_metadata;
   float m_sdrWhite{0.0f};
   float m_sdrGamma{0.0f};
+  // of the stream, before a conversion
+  StreamHdrType m_sourceHdrType{StreamHdrType::HDR_TYPE_NONE};
+  AVColorTransferCharacteristic m_sourceTransfer{AVCOL_TRC_UNSPECIFIED};
 };
 
 class CAMLVideoBufferPool : public IVideoBufferPool

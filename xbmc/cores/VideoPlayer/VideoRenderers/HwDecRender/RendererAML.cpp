@@ -20,7 +20,6 @@
 #include "settings/MediaSettings.h"
 #include "settings/Settings.h"
 #include "settings/SettingsComponent.h"
-#include "utils/AMLCapture.h"
 #include "utils/AMLUtils.h"
 #include "utils/log.h"
 #include "windowing/GraphicContext.h"
@@ -166,10 +165,8 @@ bool CRendererAML::Configure(const VideoPicture &picture, float fps, unsigned in
 
   if (!m_capture)
     m_capture = CAMLCapture::Get();
-  AMLCaptureSource source;
-  source.dolbyVision = picture.hdrType == StreamHdrType::HDR_TYPE_DOLBYVISION;
-  source.transfer = picture.color_transfer;
-  m_capture->Configure(source);
+  m_capture->Configure();
+  m_dolbyVision = picture.hdrType == StreamHdrType::HDR_TYPE_DOLBYVISION;
 
   m_bConfigured = true;
 
@@ -343,8 +340,12 @@ std::shared_ptr<CAMLCodec> CRendererAML::QueueFrame(int index, bool setVideoRect
     {
       m_releasedToken = amli->m_metadataToken;
       m_releasedMeta = amli->m_metadata;
-      if (m_capture)
-        m_capture->SetPresented();
+      m_releasedSource = {.dolbyVision = m_dolbyVision,
+                          .hdrType = amli->m_sourceHdrType,
+                          .transfer = amli->m_sourceTransfer,
+                          .sdrWhite = amli->m_sdrWhite,
+                          .sdrGamma = amli->m_sdrGamma,
+                          .metadata = amli->m_metadata};
     }
     if (setVideoRect)
       PlaceVideo(*amli->m_amlCodec);
@@ -399,6 +400,15 @@ void CRendererAML::RenderUpdate(int index, int index2, bool clear, unsigned int 
 
 void CRendererAML::PublishReleasedFrame()
 {
+  if (m_releasedSource && m_capture)
+  {
+    // without a pts the decoder publishes the metadata itself
+    if (!m_releasedSource->metadata)
+      m_releasedSource->metadata = CAMLFrameMetadataStore::GetInstance().Get();
+    m_capture->SetPresented(*m_releasedSource);
+  }
+  m_releasedSource.reset();
+
   if (!m_releasedMeta)
     return;
 
