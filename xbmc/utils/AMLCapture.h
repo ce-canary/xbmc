@@ -18,6 +18,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -49,6 +50,8 @@ enum class AMLCaptureRead
   FRAME,
   //! the output shows no picture for now: its mode changes, or the input is blank
   NO_PICTURE,
+  //! the frame began before the output or the source changed, so the next one can be read
+  STALE,
   ENDED,
 };
 
@@ -264,6 +267,8 @@ private:
   void ClearBusy();
   //! m_lock must be held; places the consumers that read without an engine, in lease order
   std::vector<Plan> Place();
+  //! what the output makes of the picture on screen now, nothing while it tells no coding
+  std::optional<AMLCaptureColor> GetColor();
 
   std::mutex m_lock;
   std::vector<Engine> m_engines;

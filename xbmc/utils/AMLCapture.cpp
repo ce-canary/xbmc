@@ -868,6 +868,11 @@ public:
   //! width x height as vdin bounds it, 0 x 0 for a size it refuses
   void Bound(int& width, int& height);
   AMLCaptureImage Image(unsigned int index) const;
+  //! the colour before the stream began, which BeganIn tells the first change from
+  void SetColor(const std::optional<AMLCaptureColor>& color) { m_color = color; }
+  //! Whether frame `index` began after the output took the colour a reader now finds, which the
+  //! stream keeps to tell the next change.
+  bool BeganIn(const std::optional<AMLCaptureColor>& color, unsigned int index);
   size_t GetLength(unsigned int index) const { return m_buffers[index].length; }
   //! a read-only dmabuf of buffer `index`, which keeps the buffer after the stream closes; -1 on
   //! failure
@@ -938,6 +943,9 @@ private:
   std::vector<Layout> m_frameLayouts;
   std::vector<int> m_borrows;
   std::vector<std::chrono::steady_clock::time_point> m_stamps;
+  //! the colour at the last read, and when a read first found it
+  std::optional<AMLCaptureColor> m_color;
+  std::chrono::steady_clock::time_point m_colorFound;
   std::vector<int> m_entryCounts;
   std::array<int, 2> m_parked{-1, -1};
   //! per AMLCaptureInput, whether vdin reported no signal at its last source change, and the
@@ -1645,6 +1653,19 @@ int CAMLCapture::CStream::Export(unsigned int index) const
   return exportBuffer.fd;
 }
 
+bool CAMLCapture::CStream::BeganIn(const std::optional<AMLCaptureColor>& color, unsigned int index)
+{
+  std::lock_guard lock(m_bufferLock);
+
+  if (color != m_color)
+  {
+    m_colorFound = std::chrono::steady_clock::now();
+    m_color = color;
+  }
+  const std::chrono::duration<float, std::milli> period(m_framePeriodMs);
+  return m_stamps[index] - m_colorFound >= period;
+}
+
 AMLCaptureImage CAMLCapture::CStream::Image(unsigned int index) const
 {
   const Layout& layout = m_frameLayouts[index];
@@ -2103,7 +2124,11 @@ bool CAMLCapture::ReadVideo(CaptureScreenshot shot, int width, int height, const
     if (ReadShot(shot, width, height, frame) && use(frame.frame, convert))
       return true;
   }
-  return Read(AMLCaptureInput::VIDEO, width, height, use) == AMLCaptureRead::FRAME;
+  AMLCaptureRead read;
+  do
+    read = Read(AMLCaptureInput::VIDEO, width, height, use);
+  while (read == AMLCaptureRead::STALE);
+  return read == AMLCaptureRead::FRAME;
 }
 
 bool CAMLCapture::ReadShot(CaptureScreenshot shot,
@@ -2172,8 +2197,12 @@ bool CAMLCapture::ReadShot(CaptureScreenshot shot,
   {
     std::unique_lock open(m_engines[engine].open);
     bool refused = false;
-    ok = ReadStream(open, engine, AMLCaptureInput::VIDEO, PIX_FMT_YUV422_10P, width, height, copy,
-                    refused, shot == CaptureScreenshot::NATIVE) == AMLCaptureRead::FRAME;
+    AMLCaptureRead read;
+    do
+      read = ReadStream(open, engine, AMLCaptureInput::VIDEO, PIX_FMT_YUV422_10P, width, height,
+                        copy, refused, shot == CaptureScreenshot::NATIVE);
+    while (read == AMLCaptureRead::STALE);
+    ok = read == AMLCaptureRead::FRAME;
 
     // close the shot stream whatever leases remain
     std::shared_ptr<CStream> stream;
@@ -2336,9 +2365,12 @@ AMLCaptureRead CAMLCapture::ReadStream(std::unique_lock<std::mutex>& open,
                 : std::popcount(inputs));
       const unsigned int buffers =
           shot ? SHOT_BUFFERS : BUFFERS_PER_INPUT * carried + STREAM_BUFFERS;
+      const std::optional<AMLCaptureColor> color = GetColor();
       stream = CStream::Open(device, inputs, pixelFormat, buffers, width, height, turns, logLevel,
                              CountClosed(), refusal);
       started = stream != nullptr;
+      if (started)
+        stream->SetColor(color);
     }
     const bool busy = refusal == CStream::Refusal::OWNED || refusal == CStream::Refusal::BUSY;
 
@@ -2498,6 +2530,30 @@ AMLCaptureRead CAMLCapture::ReadStream(std::unique_lock<std::mutex>& open,
     return AMLCaptureRead::ENDED;
   }
 
+  // a mode set or a new colour since the frame began leaves its colours unknown
+  const std::optional<AMLCaptureColor> color = GetColor();
+  const bool beganInColor = stream->BeganIn(color, index);
+  std::unique_lock lock(m_lock);
+  const bool sameMode = epoch == m_displayEpoch;
+  lock.unlock();
+  if (!color || !beganInColor || !sameMode)
+  {
+    stream->Return(index);
+    if (logCause)
+      CLog::Log(LOGWARNING, "CAMLCapture::{}: the output changed", __FUNCTION__);
+    return color && sameMode ? AMLCaptureRead::STALE : AMLCaptureRead::NO_PICTURE;
+  }
+
+  AMLCaptureFrame frame;
+  frame.color = *color;
+  frame.image = stream->Image(index);
+  const bool ok = use(*stream, index, frame);
+  stream->Return(index);
+  return ok ? AMLCaptureRead::FRAME : AMLCaptureRead::ENDED;
+}
+
+std::optional<AMLCaptureColor> CAMLCapture::GetColor()
+{
   AMLCaptureSource source;
   float titlePeak = 0.0f;
   {
@@ -2536,12 +2592,18 @@ AMLCaptureRead CAMLCapture::ReadStream(std::unique_lock<std::mutex>& open,
     titlePeak = m_titlePeak;
   }
 
-  AMLCaptureFrame frame;
-  AMLCaptureColor& color = frame.color;
+  AMLCaptureColor color;
   auto* winSystem = dynamic_cast<CWinSystemAmlogic*>(CServiceBroker::GetWinSystem());
   CAMLDisplay* display = winSystem ? winSystem->GetAmlDisplay() : nullptr;
   if (display && display->aml_get_display_connected())
   {
+    const std::vector<int> state = display->aml_get_drmProperties(
+        {"dv_enable", "dv_video_on", "dv_mode", "dv_ll_policy", "hdr_conversion_ctrl"},
+        DRM_MODE_OBJECT_CRTC);
+    const bool dvOn = state[0] == 1 && state[1] == 1;
+    const auto dvMode = static_cast<DvMode>(state[2]);
+    const int dvLlPolicy = state[3];
+    const auto hdrOutput = static_cast<HdrOutput>(state[4]);
     const bool sourceHLG =
         source.transfer == AVCOL_TRC_ARIB_STD_B67 || source.hdrType == StreamHdrType::HDR_TYPE_HLG;
     // HDR10 can be known by its mastering display alone
@@ -2551,16 +2613,15 @@ AMLCaptureRead CAMLCapture::ReadStream(std::unique_lock<std::mutex>& open,
     const bool sourceSdr =
         source.hdrType == StreamHdrType::HDR_TYPE_NONE && !sourcePQ && !sourceHLG;
 
-    // hdr_conversion_ctrl does not follow the DV core, so it is read only without DV; under DV,
+    // hdr_conversion_ctrl does not follow the DV core, so it counts only without DV; under DV,
     // vdin sees the core3 input in every mode
-    if (display->aml_get_drmProperty("dv_enable", DRM_MODE_OBJECT_CRTC) == 1 &&
-        display->aml_get_drmProperty("dv_video_on", DRM_MODE_OBJECT_CRTC) == 1)
+    if (dvOn)
     {
-      switch (static_cast<DvMode>(display->aml_get_drmProperty("dv_mode", DRM_MODE_OBJECT_CRTC)))
+      switch (dvMode)
       {
         case DvMode::IPT:
         case DvMode::IPT_TUNNEL:
-          if (display->aml_get_drmProperty("dv_ll_policy", DRM_MODE_OBJECT_CRTC) >= DV_LL_YUV422)
+          if (dvLlPolicy >= DV_LL_YUV422)
           {
             color.signal = AMLCaptureSignal::DV_LL;
             color.displayMapped = true;
@@ -2578,17 +2639,13 @@ AMLCaptureRead CAMLCapture::ReadStream(std::unique_lock<std::mutex>& open,
           color.displayMapped = true;
           break;
         default:
-          if (sourcePQ)
-            color.signal = AMLCaptureSignal::PQ;
-          else if (sourceHLG)
-            color.signal = AMLCaptureSignal::HLG;
-          break;
+          // the core shuts down over a few frames, which tell no coding
+          return std::nullopt;
       }
     }
     else
     {
-      switch (static_cast<HdrOutput>(
-          display->aml_get_drmProperty("hdr_conversion_ctrl", DRM_MODE_OBJECT_CRTC)))
+      switch (hdrOutput)
       {
         case HdrOutput::HDR10:
         case HdrOutput::HDR10PLUS:
@@ -2631,11 +2688,7 @@ AMLCaptureRead CAMLCapture::ReadStream(std::unique_lock<std::mutex>& open,
       color.sdrGamma = source.sdrGamma;
     }
   }
-
-  frame.image = stream->Image(index);
-  const bool ok = use(*stream, index, frame);
-  stream->Return(index);
-  return ok ? AMLCaptureRead::FRAME : AMLCaptureRead::ENDED;
+  return color;
 }
 
 AMLCaptureImage CAMLCapture::Crop(const AMLCaptureImage& image, const CRect& rect)

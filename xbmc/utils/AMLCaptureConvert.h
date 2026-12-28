@@ -41,6 +41,8 @@ struct AMLCaptureColor
   bool displayMapped{false};
   //! the gamma an SDR source with its white at `luminance` was converted by, 0 for an HDR source
   float sdrGamma{0.0f};
+
+  bool operator==(const AMLCaptureColor&) const = default;
 };
 
 //! The coding of an R'G'B' image: SDR BT.709, or BT.2020 with SDR white at whiteNits
